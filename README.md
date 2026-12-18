@@ -43,8 +43,58 @@ Pokémon Showdown CDN; Pokédex flavor text comes from PokéAPI (cached in `loca
 | `npm test` | Vitest: unit tests under `src/**/*.test.ts` and the cross-module suite in `tests/integration.test.ts`. |
 | `npm run validate:trainers [-- id…]` | Checks every trainer set against the Gen 9 dex and learnsets. |
 | `npm run check` | typecheck + lint + test + validate:trainers. |
+| `npm run e2e` | Playwright end-to-end suite against `next start` on the last `npm run build`. See [End-to-end tests](#end-to-end-tests). |
 
 Standalone TypeScript scripts run with `npx tsx file.mts`.
+
+## End-to-end tests
+
+Playwright drives the production build in Chromium at desktop size and at a 375px phone width (`e2e/`,
+`playwright.config.ts`).
+
+```bash
+npx playwright install chromium   # once per machine
+npm run build
+npm run e2e                       # starts `next start` on port 3210, runs the suite, stops the server
+npx playwright show-report        # HTML report of the last run, with traces for failures
+```
+
+Every test starts with `pc:settings` set to `{"battleSpeed":"instant"}`, so battles don't wait on animations. It
+also starts without third-party network access: Showdown CDN requests get a 1×1 PNG, PokéAPI answers from a stub,
+and anything else is blocked and fails the test. `Math.random` is seeded per test and page load, so Free Battle
+teams and battles repeat from run to run, and every test that reads the date pins the page clock. An uncaught
+error, a `console.error` or a failing request to the app fails the test.
+
+The suite covers the home page's challenger, Free Battle (lead change, FIGHT, POKÉMON, reload and Resume on the
+same turn, forfeit, the battle in `/stats`), Daily (start, Exit battle and Leave, Resume offered, Give up recorded
+as a loss), Boss Rush and Custom battle starts, the Pokédex search and detail page, and screenshots of the battle
+screen.
+
+| Variable | Effect |
+| --- | --- |
+| `E2E_PORT` | Port of the `next start` server (default 3210). |
+| `E2E_BASE_URL` | Tests a server that is already running, such as `npm start` on port 3000 or a preview deployment, instead of starting one. |
+| `E2E_SEED` | Changes every test's `Math.random` seed, to try other Free Battle teams and battles. The report lists each test's seed. |
+| `E2E_VISUAL=1` | Also runs the screenshot tests (`@visual`). |
+
+`e2e/visual.spec.ts` compares the battle screen at the first prompt of a pinned Daily battle, with sprites stubbed,
+at both widths. Fonts and anti-aliasing differ between operating systems, so the baselines
+(`e2e/__screenshots__/**/*-linux.png`) are rendered in CI's Playwright container, and the test is skipped unless
+`E2E_VISUAL=1`. After an intended UI change, regenerate them: run the CI workflow manually with
+**update_snapshots** checked (Actions → CI → Run workflow, or
+`gh workflow run ci.yml --ref <branch> -f update_snapshots=true`), unzip the `visual-baselines` artifact into
+`e2e/__screenshots__/`, and commit it.
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every pull request and every push to `main`: `npm ci`, typecheck, lint, Vitest,
+trainer validation, `next build`, then the Playwright suite, screenshots included, against `next start` on that
+build. It caches npm's download cache and `.next/cache`. It runs in the `mcr.microsoft.com/playwright` image, whose
+tag must match the `@playwright/test` version in `package.json`, so bump them together. Every run uploads the HTML
+report as the `playwright-report` artifact, with a trace for each failed attempt, including one that passed on retry.
+
+Vercel builds and deploys on its own, whatever CI says. To keep a failing change out of `main`, protect the branch
+in the repository settings: require a pull request before merging, and require the **Build and test** status check.
 
 ## Deploy
 
@@ -70,6 +120,7 @@ src/lib
   data/          Shared dex instance, Pokédex index, type colours, PokéAPI cache
 src/data/trainers  One file per trainer (23) + arenas; validated by scripts/validate-trainers.mts
 tests/           Cross-module integration tests
+e2e/             Playwright end-to-end specs, network stubs and the battle driver (see End-to-end tests)
 ```
 
 Key design points:
