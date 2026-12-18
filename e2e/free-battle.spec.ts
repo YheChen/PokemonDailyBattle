@@ -44,21 +44,29 @@ test('free battle: lead, fight, switch, resume after reload, forfeit, stats', as
       expect.stringMatching(/^>p1 move \S/),
       ...replacements.map(() => expect.stringMatching(/^>p1 switch \S/)),
     ]);
-    if (replacements.length === 0 && move.pp !== null) {
-      // Nothing forced a switch (Cynthia's team cannot phaze), so the same Pokémon used the move and spent PP.
+    if (replacements.length === 0) {
+      // Nothing forced a switch (Cynthia's team cannot phaze), so the same Pokémon is still in, and it spent PP on
+      // the move. The one move that can fail here before spending PP is Focus Punch, which loses focus when
+      // Spiritomb hits first (Spiritomb cannot flinch, sleep, paralyse or confuse).
       expect(await battle.waitForCommand()).toBe(active);
-      expect(await battle.ppOf(move.name)).toBeLessThan(move.pp);
+      if (move.pp !== null && move.name !== 'Focus Punch') expect(await battle.ppOf(move.name)).toBeLessThan(move.pp);
     }
   });
 
   await test.step('POKÉMON switches to a benched Pokémon', async () => {
     const turn = await battle.turnNumber();
+    const logged = (await savedChoices(page, 'free')).length;
     const target = await battle.switchToFirstHealthy();
     const replacements = await battle.settle();
 
     expect(await battle.turnNumber()).toBeGreaterThan(turn);
-    expect(await savedChoices(page, 'free')).toContainEqual(expect.stringMatching(/^>p1 switch \S/));
-    if (replacements.length === 0) expect(await battle.waitForCommand()).toBe(target);
+    // This step's choices end with the switch to the chosen party slot, then any replacements that turn forced.
+    const choices = (await savedChoices(page, 'free')).slice(logged);
+    expect(choices.slice(-1 - replacements.length)).toEqual([
+      `>p1 switch ${target.slot + 1}`,
+      ...replacements.map(() => expect.stringMatching(/^>p1 switch \S/)),
+    ]);
+    if (replacements.length === 0) expect(await battle.waitForCommand()).toBe(target.name);
   });
 
   await test.step('a reload mid-battle offers Resume and resumes the same turn', async () => {

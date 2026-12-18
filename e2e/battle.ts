@@ -73,28 +73,39 @@ export class Battle {
   }
 
   /**
-   * POKÉMON, then the first healthy benched Pokémon, then Yes. Returns its name. When the active Pokémon cannot
-   * leave (locked into Outrage, charging a move, …) it fights on until it can.
+   * POKÉMON, then the first healthy benched Pokémon, then Yes. Returns its name and party slot (`>p1 switch
+   * <slot + 1>`). When the active Pokémon cannot leave (locked into Outrage, charging a move, trapped, …) it fights
+   * on until it can.
    */
-  async switchToFirstHealthy(): Promise<string> {
+  async switchToFirstHealthy(): Promise<{ name: string; slot: number }> {
+    let refusal = '';
     for (let attempt = 0; attempt < 4; attempt++) {
+      const turn = await this.turnNumber();
       await this.actionMenu.getByRole('menuitem', { name: 'Pokémon', exact: true }).click();
-      const row = this.partyMenu.getByRole('menuitem', { disabled: false }).first();
-      const name = nameFromPartyLabel(await row.getAttribute('aria-label'));
-      await row.click();
+      const rows = this.partyMenu.getByRole('menuitem');
+      await expect(rows.first()).toBeVisible();
+      // The party lists the whole team in the engine's order; the active Pokémon and fainted ones are aria-disabled.
+      const slot = await rows.evaluateAll((items) => items.findIndex((item) => item.getAttribute('aria-disabled') !== 'true'));
+      if (slot < 0) throw new Error('No benched Pokémon can switch in.');
+      const name = nameFromPartyLabel(await rows.nth(slot).getAttribute('aria-label'));
+      await rows.nth(slot).click();
       const confirm = this.page.getByRole('group', { name: 'Confirm switch' });
       const trapped = this.partyMenu.getByText("Can't escape!");
       await expect(confirm.or(trapped).first()).toBeVisible();
       if (await confirm.isVisible()) {
         await expect(confirm).toContainText(`Switch in ${name}?`);
         await confirm.getByRole('button', { name: 'Yes', exact: true }).click();
-        return name;
+        // A switch ends the turn. Against a trap the menu did not show (Arena Trap, Shadow Tag, Magnet Pull) the
+        // engine refuses it: the action menu comes back on the same turn, with the reason in the dialogue.
+        if ((await this.state()) !== 'command' || (await this.turnNumber()) > turn) return { name, slot };
+        refusal = await this.dialogue.innerText();
+      } else {
+        await this.partyMenu.getByRole('button', { name: 'Back', exact: true }).click();
       }
-      await this.partyMenu.getByRole('button', { name: 'Back', exact: true }).click();
       await this.useFirstMove();
       await this.settle();
     }
-    throw new Error('The active Pokémon could not switch out after four turns.');
+    throw new Error(`The active Pokémon could not switch out after four turns${refusal ? ` ("${refusal}")` : ''}.`);
   }
 
   /** Sends in the first Pokémon the forced switch allows. Returns its name. */
@@ -124,7 +135,10 @@ export class Battle {
   /** PP left for `move` in the FIGHT menu (closes the menu again). */
   async ppOf(move: string): Promise<number> {
     await this.actionMenu.getByRole('menuitem', { name: 'Fight', exact: true }).click();
-    const label = await this.moveMenu.getByRole('menuitem', { name: new RegExp(`^${escapeRegExp(move)},`) }).getAttribute('aria-label');
+    const item = this.moveMenu.getByRole('menuitem', { name: new RegExp(`^${escapeRegExp(move)},`) });
+    // Not listed while the Pokémon must recharge (Hyper Beam): fail here rather than wait out the test timeout.
+    await expect(item, `the FIGHT menu should list ${move}`).toBeVisible();
+    const label = await item.getAttribute('aria-label');
     await this.page.getByRole('button', { name: 'Back', exact: true }).click();
     await expect(this.actionMenu).toBeVisible();
     return ppFromMoveLabel(label ?? '');
@@ -155,6 +169,16 @@ export async function savedChoices(page: Page, saveKey: string): Promise<string[
     const raw = window.localStorage.getItem(`pc:battle:${key}`);
     const log: unknown = raw ? JSON.parse(raw)?.serialized?.inputLog : null;
     return Array.isArray(log) ? log.filter((line): line is string => typeof line === 'string' && line.startsWith('>p1 ')) : [];
+  }, saveKey);
+}
+
+/** What the engine started the battle saved under `saveKey` with (`>start {"formatid":…,"seed":…}` in its input log). */
+export async function savedStartOptions(page: Page, saveKey: string): Promise<{ formatid?: string } | null> {
+  return page.evaluate((key) => {
+    const raw = window.localStorage.getItem(`pc:battle:${key}`);
+    const log: unknown = raw ? JSON.parse(raw)?.serialized?.inputLog : null;
+    const start = Array.isArray(log) ? log.find((line) => typeof line === 'string' && line.startsWith('>start ')) : undefined;
+    return typeof start === 'string' ? JSON.parse(start.slice('>start '.length)) : null;
   }, saveKey);
 }
 

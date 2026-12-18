@@ -1,10 +1,13 @@
 import { bossRushOrder, getTrainer } from '@/data/trainers';
-import { Battle } from './battle';
+import { GEN9_ONLY_FORMAT } from '@/lib/battle/types';
+import { Battle, savedStartOptions } from './battle';
 import { expect, test } from './fixtures';
 
 test('boss rush starts a battle against the first trainer', async ({ page }) => {
   const battle = new Battle(page);
   const first = bossRushOrder()[0];
+  // A run's teams are seeded from the time it starts, so the clock is pinned to keep them the same on every run.
+  await page.clock.setFixedTime(new Date('2026-01-01T12:00:00Z'));
   await page.goto('/boss-rush');
   await page.getByRole('button', { name: 'Start Boss Rush' }).click();
 
@@ -33,4 +36,6 @@ test('custom battle starts with the chosen trainer and format', async ({ page })
   await battle.waitForCommand();
   expect(await battle.turnNumber()).toBe(1);
   await expect(page.getByText(`vs ${leon.title} ${leon.name}`)).toBeVisible();
+  // The engine runs the chosen format, not just the preview's label.
+  await expect.poll(() => savedStartOptions(page, 'custom')).toMatchObject({ formatid: GEN9_ONLY_FORMAT });
 });

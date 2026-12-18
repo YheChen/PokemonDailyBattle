@@ -11,7 +11,7 @@ import { expect, test } from './fixtures';
  * to regenerate them.
  */
 test.describe('battle screen', { tag: '@visual' }, () => {
-  test.skip(!process.env.E2E_VISUAL, 'Set E2E_VISUAL=1 to compare screenshots (the baselines are made on Linux in CI)');
+  test.skip(process.env.E2E_VISUAL !== '1', 'Set E2E_VISUAL=1 to compare screenshots (the baselines are made on Linux in CI)');
 
   test('looks the same at the first command prompt', async ({ page }) => {
     const battle = new Battle(page);

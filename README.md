@@ -61,9 +61,9 @@ npx playwright show-report        # HTML report of the last run, with traces for
 
 Every test starts with `pc:settings` set to `{"battleSpeed":"instant"}`, so battles don't wait on animations. It
 also starts without third-party network access: Showdown CDN requests get a 1×1 PNG, PokéAPI answers from a stub,
-and anything else is blocked. `Math.random` is seeded per test, so Free Battle teams and battles repeat from run to
-run, and the Daily tests pin the page clock to a fixed date. An uncaught error, a `console.error` or a failing
-request to the app fails the test.
+and anything else is blocked and fails the test. `Math.random` is seeded per test and page load, so Free Battle
+teams and battles repeat from run to run, and every test that reads the date pins the page clock. An uncaught
+error, a `console.error` or a failing request to the app fails the test.
 
 The suite covers the home page's challenger, Free Battle (lead change, FIGHT, POKÉMON, reload and Resume on the
 same turn, forfeit, the battle in `/stats`), Daily (start, Exit battle and Leave, Resume offered, Give up recorded
@@ -90,8 +90,8 @@ at both widths. Fonts and anti-aliasing differ between operating systems, so the
 `.github/workflows/ci.yml` runs on every pull request and every push to `main`: `npm ci`, typecheck, lint, Vitest,
 trainer validation, `next build`, then the Playwright suite, screenshots included, against `next start` on that
 build. It caches npm's download cache and `.next/cache`. It runs in the `mcr.microsoft.com/playwright` image, whose
-tag must match the `@playwright/test` version in `package.json`, so bump them together. When a test fails, the HTML
-report and traces are uploaded as the `playwright-report` artifact.
+tag must match the `@playwright/test` version in `package.json`, so bump them together. Every run uploads the HTML
+report as the `playwright-report` artifact, with a trace for each failed attempt, including one that passed on retry.
 
 Vercel builds and deploys on its own, whatever CI says. To keep a failing change out of `main`, protect the branch
 in the repository settings: require a pull request before merging, and require the **Build and test** status check.

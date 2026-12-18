@@ -6,8 +6,13 @@ import { defineConfig, devices } from '@playwright/test';
  * deployment, say) instead; no local server is started then.
  */
 const CI = !!process.env.CI;
-const PORT = Number(process.env.E2E_PORT ?? 3210);
-const BASE_URL = process.env.E2E_BASE_URL ?? `http://localhost:${PORT}`;
+// An empty variable counts as unset: a CI step that passes an undefined variable along sets it to ''.
+const PORT = Number(process.env.E2E_PORT || 3210);
+if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65_535) {
+  throw new Error(`E2E_PORT must be a port number, not "${process.env.E2E_PORT}"`);
+}
+const EXTERNAL_URL = process.env.E2E_BASE_URL || undefined;
+const BASE_URL = EXTERNAL_URL ?? `http://localhost:${PORT}`;
 
 export default defineConfig({
   testDir: './e2e',
@@ -39,7 +44,7 @@ export default defineConfig({
       use: { ...devices['Pixel 7'], viewport: { width: 375, height: 812 }, deviceScaleFactor: 2 },
     },
   ],
-  webServer: process.env.E2E_BASE_URL
+  webServer: EXTERNAL_URL
     ? undefined
     : {
         command: `npm run start -- --port ${PORT}`,
