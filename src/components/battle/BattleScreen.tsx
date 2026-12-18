@@ -39,6 +39,22 @@ const DEFAULT_ARENA: ArenaLook = {
 const BAG_TEXT = 'Items are disabled in competitive battles.';
 /** Must match the line the controller says after a restore. */
 const RESUMED_TEXT = 'Battle resumed.';
+/** The engine usually answers within a frame or two; only a slower answer shows the waiting hint. */
+const WAIT_HINT_DELAY_MS = 350;
+
+/** True once `active` has stayed true for `delayMs` (quick answers never flash a message). */
+function useDelayedFlag(active: boolean, delayMs: number): boolean {
+  const [elapsed, setElapsed] = useState(false);
+  useEffect(() => {
+    if (!active) return;
+    const timer = setTimeout(() => setElapsed(true), delayMs);
+    return () => {
+      clearTimeout(timer);
+      setElapsed(false);
+    };
+  }, [active, delayMs]);
+  return active && elapsed;
+}
 
 export function BattleScreen({ setup, onFinish, onExit }: BattleScreenProps) {
   const ctrl = useBattleController(setup, onFinish);
@@ -98,6 +114,10 @@ export function BattleScreen({ setup, onFinish, onExit }: BattleScreenProps) {
   const forced = request?.kind === 'switch';
   const showMenus = phase === 'playing' && menuReady && !!request && request.kind !== 'wait';
   const partyOpen = showMenus && (forced || menu === 'party');
+  // While the engine works on the submitted choice the prompt stays up (the menus are hidden), so the
+  // dialogue never flashes back to the previous turn's last line.
+  const prompting = showMenus || (phase === 'playing' && ctrl.pending && !!request && request.kind !== 'wait');
+  const waitHint = useDelayedFlag(phase === 'playing' && ctrl.pending, WAIT_HINT_DELAY_MS);
 
   const submit = useCallback(
     (choice: string) => {
@@ -119,7 +139,7 @@ export function BattleScreen({ setup, onFinish, onExit }: BattleScreenProps) {
   if (phase === 'intro') {
     dialogue = intro.text;
     awaiting = true;
-  } else if (showMenus) {
+  } else if (prompting) {
     if (choiceError) dialogue = choiceError;
     else if (bagOpen) dialogue = BAG_TEXT;
     else if (forced) dialogue = request.kind === 'switch' && request.reviving ? 'Choose a Pokémon to revive.' : 'Choose a Pokémon.';
@@ -174,7 +194,13 @@ export function BattleScreen({ setup, onFinish, onExit }: BattleScreenProps) {
   }
 
   return (
-    <div className={cn('battle-screen')} data-motion={motionOff ? 'none' : 'full'} data-phase={phase} style={style}>
+    <div
+      className={cn('battle-screen')}
+      data-motion={motionOff ? 'none' : 'full'}
+      data-phase={phase}
+      data-engine={ctrl.engine ?? undefined}
+      style={style}
+    >
       <div className="relative">
         <BattleViewport
           display={queue.display}
@@ -253,6 +279,10 @@ export function BattleScreen({ setup, onFinish, onExit }: BattleScreenProps) {
                 onForfeit={() => setConfirm('forfeit')}
               />
             )
+          ) : phase === 'playing' && ctrl.pending ? (
+            <p className="px-2 py-3 text-center font-pixel text-lg text-muted md:text-left" role="status">
+              {waitHint ? `Waiting for ${trainer?.name ?? opponent.name}…` : ''}
+            </p>
           ) : phase === 'playing' ? (
             <p className="px-2 py-3 text-center font-pixel text-lg text-muted md:text-left" aria-hidden>
               {queue.busy ? 'Click the field to skip.' : ''}

@@ -1,15 +1,20 @@
 'use client';
 /**
- * Owns the battle session for <BattleScreen />: boot (resume a saved battle or create a fresh one),
+ * Owns the battle for <BattleScreen />: boot (resume a saved battle or create a fresh one),
  * the intro → playing → ended phases, submitting choices, forfeiting, refresh-save and the result.
+ *
+ * The simulator and the opponent AI run in the engine worker (src/lib/engine), so every engine call is
+ * asynchronous. One call is in flight at a time (`pending`); each result is saved before it is shown.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { BattleResult, BattleSession, BattleSetup, BattleSnapshot, PlayerRequest, SubmitResult } from '@/lib/battle/types';
+import type { BattleResult, BattleSetup, BattleSnapshot, PlayerRequest, SerializedBattle, SubmitResult } from '@/lib/battle/types';
+import { EngineBattle } from '@/lib/engine/battle';
+import { getEngineMode, type EngineMode } from '@/lib/engine/client';
+import { RpcDisconnectedError } from '@/lib/engine/rpc';
 import { clearSavedBattle, getSavedBattle, matchesSavedBattle, saveBattle } from '@/lib/storage';
 import { useSettings } from '@/lib/storage/useStorage';
 import { useAnimationQueue, type AnimationQueue } from './animationQueue';
 import { buildBattleResult, displayFromSnapshot, withoutActives, type DisplayState } from './displayState';
-import { loadOpponentAI } from './loadAI';
 
 export type BattlePhase = 'loading' | 'intro' | 'playing' | 'ended';
 
@@ -31,6 +36,10 @@ export interface BattleController {
   queue: AnimationQueue;
   /** True when no animation is playing and the player may act on `request`. */
   menuReady: boolean;
+  /** True while the engine works on a submitted choice (the opponent is "thinking"). */
+  pending: boolean;
+  /** Where the engine runs (`null` until it booted). */
+  engine: EngineMode | null;
   /** Error returned by the engine for the last submitted choice (shown in the dialogue). */
   choiceError: string | null;
   result: BattleResult | null;
@@ -58,30 +67,33 @@ const EMPTY_DISPLAY: DisplayState = {
 };
 
 interface Booted {
-  session: BattleSession;
+  battle: EngineBattle;
   resumed: boolean;
   forfeited: boolean;
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
 
 /**
  * Resumes the save under `setup.saveKey` only when it is the very same battle (same key, seed and
  * opponent — see `matchesSavedBattle`); a save left by another battle under the same key is cleared
- * and a fresh session is created, so "Start Battle" never silently continues an old fight.
+ * and a fresh battle is created, so "Start Battle" never silently continues an old fight.
  */
 async function boot(setup: BattleSetup): Promise<Booted> {
-  const ai = await loadOpponentAI(setup.config.opponent.difficulty);
-  const { createBattleSession, restoreBattleSession } = await import('@/lib/battle');
-  const opts = ai ? { ai } : {};
-
+  const difficulty = setup.config.opponent.difficulty;
   if (setup.saveKey) {
     const saved = getSavedBattle(setup.saveKey);
     if (saved) {
       if (matchesSavedBattle(saved, setup)) {
         try {
-          const session = await restoreBattleSession(saved.serialized, opts);
+          const battle = await EngineBattle.restore(saved.serialized, difficulty);
           const forfeited = saved.serialized.inputLog.some((l) => l.startsWith('>forcewin p2'));
-          return { session, resumed: true, forfeited };
+          return { battle, resumed: true, forfeited };
         } catch (err) {
+          // An engine that is down says nothing about the save: keep it for the next attempt.
+          if (err instanceof RpcDisconnectedError) throw err;
           console.warn('[battle] could not resume the saved battle, starting fresh', err);
           clearSavedBattle(setup.saveKey);
         }
@@ -91,8 +103,8 @@ async function boot(setup: BattleSetup): Promise<Booted> {
       }
     }
   }
-  const session = await createBattleSession(setup.config, opts);
-  return { session, resumed: false, forfeited: false };
+  const battle = await EngineBattle.create(setup.config, difficulty);
+  return { battle, resumed: false, forfeited: false };
 }
 
 export function useBattleController(setup: BattleSetup, onFinish: BattleFinishHandler): BattleController {
@@ -106,14 +118,18 @@ export function useBattleController(setup: BattleSetup, onFinish: BattleFinishHa
   const [snapshot, setSnapshot] = useState<BattleSnapshot | null>(null);
   const [request, setRequest] = useState<PlayerRequest | null>(null);
   const [menuReady, setMenuReady] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [engine, setEngine] = useState<EngineMode | null>(null);
   const [choiceError, setChoiceError] = useState<string | null>(null);
   const [result, setResult] = useState<BattleResult | null>(null);
   const [forfeited, setForfeited] = useState(false);
 
-  const sessionRef = useRef<BattleSession | null>(null);
+  const battleRef = useRef<EngineBattle | null>(null);
   const snapshotRef = useRef<BattleSnapshot | null>(null);
   const forfeitedRef = useRef(false);
   const finishedRef = useRef(false);
+  /** An engine call (start / submit / forfeit) is in flight: synchronous guard against double clicks. */
+  const busyRef = useRef(false);
   const bootRef = useRef<Promise<Booted> | null>(null);
   const mountedRef = useRef(false);
   const setupRef = useRef(setup);
@@ -138,16 +154,18 @@ export function useBattleController(setup: BattleSetup, onFinish: BattleFinishHa
   const queue = useAnimationQueue(EMPTY_DISPLAY, { speed, reducedMotion, onDrain });
   const { snap, say, enqueue } = queue;
 
-  /** Writes the refresh-resume save (the setup is stored with the session's effective config, seed included). */
-  const persist = useCallback((session: BattleSession) => {
+  /**
+   * Writes the refresh-resume save (the setup is stored with the battle's effective config, seed included).
+   * A result that arrives after the screen unmounted (the player left mid-turn) still updates the save,
+   * but only while that save is this battle's: it never overwrites another battle's save.
+   */
+  const persist = useCallback((battle: EngineBattle, save: SerializedBattle) => {
     const current = setupRef.current;
     if (!current.saveKey) return;
+    const ownSetup: BattleSetup = { ...current, config: battle.config };
+    if (!mountedRef.current && !matchesSavedBattle(getSavedBattle(current.saveKey), ownSetup)) return;
     try {
-      saveBattle({
-        setup: { ...current, config: session.config },
-        serialized: session.serialize(),
-        savedAt: new Date().toISOString(),
-      });
+      saveBattle({ setup: ownSetup, serialized: save, savedAt: new Date().toISOString() });
     } catch (err) {
       console.warn('[battle] could not save the battle', err);
     }
@@ -158,113 +176,164 @@ export function useBattleController(setup: BattleSetup, onFinish: BattleFinishHa
     mountedRef.current = true;
     if (!bootRef.current) bootRef.current = boot(setupRef.current);
     bootRef.current.then(
-      ({ session, resumed: wasResumed, forfeited: wasForfeited }) => {
-        if (!mountedRef.current || sessionRef.current) return;
-        sessionRef.current = session;
-        const snap0 = session.snapshot();
+      async ({ battle, resumed: wasResumed, forfeited: wasForfeited }) => {
+        if (battleRef.current) return;
+        if (!mountedRef.current) {
+          battle.dispose();
+          return;
+        }
+        battleRef.current = battle;
+        setEngine(getEngineMode());
+        const snap0 = battle.initialSnapshot;
         snapshotRef.current = snap0;
         forfeitedRef.current = wasForfeited;
         setForfeited(wasForfeited);
         setSnapshot(snap0);
         setResumed(wasResumed);
-        if (wasResumed) {
-          const started = session.start();
-          snapshotRef.current = started.snapshot;
-          setSnapshot(started.snapshot);
-          setRequest(started.request);
-          snap(displayFromSnapshot(started.snapshot));
-          say('Battle resumed.');
-          setMenuReady(true);
-          if (started.snapshot.ended) {
-            setResult(buildBattleResult(started.snapshot, setupRef.current, { forfeited: wasForfeited }));
-            setPhase('ended');
-          } else {
-            setPhase('playing');
-          }
-        } else {
+        if (!wasResumed) {
           // Save immediately: a refresh during the intro resumes this battle (and its generated team).
-          persist(session);
+          persist(battle, battle.initialSave);
           snap(withoutActives(displayFromSnapshot(snap0)));
           setPhase('intro');
+          return;
+        }
+        let started;
+        try {
+          started = (await battle.start()).result;
+        } catch (err) {
+          console.error('[battle] could not read the resumed battle', err);
+          if (mountedRef.current) setFatal(errorMessage(err));
+          return;
+        }
+        if (!mountedRef.current) return;
+        snapshotRef.current = started.snapshot;
+        setSnapshot(started.snapshot);
+        setRequest(started.request);
+        snap(displayFromSnapshot(started.snapshot));
+        say('Battle resumed.');
+        setMenuReady(true);
+        if (started.snapshot.ended) {
+          setResult(buildBattleResult(started.snapshot, setupRef.current, { forfeited: wasForfeited }));
+          setPhase('ended');
+        } else {
+          setPhase('playing');
         }
       },
       (err: unknown) => {
         if (!mountedRef.current) return;
         console.error('[battle] could not create the battle', err);
-        setFatal(err instanceof Error ? err.message : String(err));
+        setFatal(errorMessage(err));
       },
     );
     return () => {
       mountedRef.current = false;
+      // Free the engine battle once the screen is really gone. Strict Mode re-runs this effect at once
+      // and keeps the same battle, so wait a tick before deciding.
+      setTimeout(() => {
+        if (!mountedRef.current) battleRef.current?.dispose();
+      }, 0);
     };
   }, [snap, say, persist]);
 
   const beginBattle = useCallback(() => {
-    const session = sessionRef.current;
-    if (!session || phase !== 'intro') return;
+    const battle = battleRef.current;
+    if (!battle || phase !== 'intro' || busyRef.current) return;
+    busyRef.current = true;
     setPhase('playing');
     setMenuReady(false);
-    try {
-      const started = session.start();
-      // Persist before the first choice so a refresh between the send-outs and the first move resumes.
-      persist(session);
-      snapshotRef.current = started.snapshot;
-      setSnapshot(started.snapshot);
-      setRequest(started.request);
-      enqueue(started.events, started.snapshot);
-    } catch (err) {
-      console.error('[battle] start failed', err);
-      setFatal(err instanceof Error ? err.message : String(err));
-    }
+    battle
+      .start()
+      .then(
+        ({ result: started, save }) => {
+          // Persist before the first choice so a refresh between the send-outs and the first move resumes.
+          persist(battle, save);
+          if (!mountedRef.current) return;
+          snapshotRef.current = started.snapshot;
+          setSnapshot(started.snapshot);
+          setRequest(started.request);
+          enqueue(started.events, started.snapshot);
+        },
+        (err: unknown) => {
+          console.error('[battle] start failed', err);
+          if (mountedRef.current) setFatal(errorMessage(err));
+        },
+      )
+      .finally(() => {
+        busyRef.current = false;
+      });
   }, [enqueue, persist, phase]);
 
   const submit = useCallback(
     (choice: string) => {
-      const session = sessionRef.current;
-      if (!session || phase !== 'playing' || !menuReady) return;
-      let res: SubmitResult;
-      try {
-        res = session.submit(choice);
-      } catch (err) {
-        res = { ok: false, error: err instanceof Error ? err.message : String(err), request: null };
-      }
-      if (!res.ok) {
-        setChoiceError(res.error || 'That choice is not possible right now.');
-        // The engine's current request may differ from the one the menu was built from (e.g. trapped):
-        // adopt it so the re-opened menu reflects what is actually possible.
-        if (res.request) setRequest(res.request);
-        return;
-      }
-      setChoiceError(null);
-      persist(session);
-      snapshotRef.current = res.snapshot;
-      setSnapshot(res.snapshot);
-      setRequest(res.request);
+      const battle = battleRef.current;
+      if (!battle || phase !== 'playing' || !menuReady || busyRef.current) return;
+      busyRef.current = true;
+      setPending(true);
       setMenuReady(false);
-      enqueue(res.events, res.snapshot);
+      battle
+        .submit(choice)
+        .catch((err: unknown): { result: SubmitResult; save: null } => ({
+          result: { ok: false, error: errorMessage(err), request: null },
+          save: null,
+        }))
+        .then(({ result: res, save }) => {
+          if (save) persist(battle, save);
+          if (!mountedRef.current) return;
+          setPending(false);
+          if (!res.ok) {
+            setChoiceError(res.error || 'That choice is not possible right now.');
+            // The engine's current request may differ from the one the menu was built from (e.g. trapped):
+            // adopt it so the re-opened menu reflects what is actually possible.
+            if (res.request) setRequest(res.request);
+            setMenuReady(true);
+            return;
+          }
+          setChoiceError(null);
+          snapshotRef.current = res.snapshot;
+          setSnapshot(res.snapshot);
+          setRequest(res.request);
+          enqueue(res.events, res.snapshot);
+        })
+        .finally(() => {
+          busyRef.current = false;
+        });
     },
     [enqueue, menuReady, persist, phase],
   );
 
   const forfeit = useCallback(() => {
-    const session = sessionRef.current;
-    if (!session || phase !== 'playing') return;
+    const battle = battleRef.current;
+    if (!battle || phase !== 'playing' || busyRef.current) return;
+    busyRef.current = true;
     forfeitedRef.current = true;
     setForfeited(true);
     setChoiceError(null);
-    let res;
-    try {
-      res = session.forfeit();
-    } catch (err) {
-      console.error('[battle] forfeit failed', err);
-      return;
-    }
-    persist(session);
-    snapshotRef.current = res.snapshot;
-    setSnapshot(res.snapshot);
-    setRequest(null);
+    setPending(true);
     setMenuReady(false);
-    enqueue(res.events, res.snapshot);
+    battle
+      .forfeit()
+      .then(
+        ({ result: res, save }) => {
+          persist(battle, save);
+          if (!mountedRef.current) return;
+          snapshotRef.current = res.snapshot;
+          setSnapshot(res.snapshot);
+          setRequest(null);
+          enqueue(res.events, res.snapshot);
+        },
+        (err: unknown) => {
+          console.error('[battle] forfeit failed', err);
+          forfeitedRef.current = false;
+          if (!mountedRef.current) return;
+          setForfeited(false);
+          setChoiceError(errorMessage(err));
+          setMenuReady(true);
+        },
+      )
+      .finally(() => {
+        busyRef.current = false;
+        if (mountedRef.current) setPending(false);
+      });
   }, [enqueue, persist, phase]);
 
   const finish = useCallback(
@@ -281,9 +350,9 @@ export function useBattleController(setup: BattleSetup, onFinish: BattleFinishHa
 
   return useMemo<BattleController>(
     () => ({
-      phase, fatal, resumed, snapshot, request, queue, menuReady, choiceError, result, forfeited, speed, reducedMotion,
+      phase, fatal, resumed, snapshot, request, queue, menuReady, pending, engine, choiceError, result, forfeited, speed, reducedMotion,
       beginBattle, submit, forfeit, finish, clearChoiceError,
     }),
-    [phase, fatal, resumed, snapshot, request, queue, menuReady, choiceError, result, forfeited, speed, reducedMotion, beginBattle, submit, forfeit, finish, clearChoiceError],
+    [phase, fatal, resumed, snapshot, request, queue, menuReady, pending, engine, choiceError, result, forfeited, speed, reducedMotion, beginBattle, submit, forfeit, finish, clearChoiceError],
   );
 }
