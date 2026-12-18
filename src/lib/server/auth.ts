@@ -6,6 +6,7 @@
  * Social providers turn on when their client id + secret are present in the environment.
  */
 import { betterAuth, type BetterAuthOptions, type BetterAuthPlugin } from 'better-auth';
+import { getSessionCookie } from 'better-auth/cookies';
 import { nextCookies } from 'better-auth/next-js';
 import type { Pool } from 'pg';
 import { databaseUrl, getPool } from './db';
@@ -40,10 +41,21 @@ export function devLoginEnabled(env: Env = process.env): boolean {
   return env.NODE_ENV === 'development' && env.DEV_LOGIN === '1';
 }
 
-/** True when signing in can work: a database, a signing secret and at least one way to sign in. */
+/**
+ * True when signing in can work: a database, a signing secret, at least one way to sign in and a host to serve it
+ * on (always known on Vercel; a production build elsewhere needs BETTER_AUTH_URL).
+ */
 export function accountsConfigured(env: Env = process.env): boolean {
-  return !!databaseUrl(env) && !!env.BETTER_AUTH_SECRET && (enabledProviders(env).length > 0 || devLoginEnabled(env));
+  return (
+    !!databaseUrl(env) &&
+    !!env.BETTER_AUTH_SECRET &&
+    (enabledProviders(env).length > 0 || devLoginEnabled(env)) &&
+    allowedHosts(env).length > 0
+  );
 }
+
+/** Better Auth's cookie name prefix, shared by the server options and the signed-out shortcut below. */
+const COOKIE_PREFIX = 'better-auth';
 
 function hostOf(value: string | undefined): string | null {
   if (!value) return null;
@@ -105,6 +117,7 @@ export function authOptions(pool: Pool, env: Env = process.env, extraPlugins: Be
       cookieCache: { enabled: true, maxAge: 5 * 60 },
     },
     telemetry: { enabled: false },
+    advanced: { cookiePrefix: COOKIE_PREFIX },
     plugins: [nextCookies(), ...extraPlugins],
   };
 }
@@ -133,8 +146,15 @@ export interface SessionUser {
   id: string;
 }
 
+/** Whether a request carries a session cookie at all (its signature and expiry are not checked here). */
+export function hasSessionCookie(headers: Headers): boolean {
+  return getSessionCookie(headers, { cookiePrefix: COOKIE_PREFIX }) !== null;
+}
+
 /** The signed-in user for a request, or null (signed out, expired, or accounts not configured). */
 export async function getSessionUser(headers: Headers): Promise<SessionUser | null> {
+  // Signed-out visitors are answered without the database, so it can sleep while only they are playing.
+  if (!hasSessionCookie(headers)) return null;
   const auth = await getAuth();
   if (!auth) return null;
   try {
