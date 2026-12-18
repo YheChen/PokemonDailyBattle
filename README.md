@@ -32,6 +32,9 @@ The app has no backend. All progress (stats, settings, daily records, the in-pro
 is stored in `localStorage`. Sprites, trainer portraits and battle backgrounds are loaded from the
 Pokémon Showdown CDN; Pokédex flavor text comes from PokéAPI (cached in `localStorage` for 7 days).
 
+The game is an installable web app. After one online visit a service worker keeps the home page, Free Battle, the
+Daily Challenge and the other main pages working offline; sprites are cached as you see them.
+
 ## Scripts
 
 | Command | What it does |
@@ -100,7 +103,9 @@ in the repository settings: require a pull request before merging, and require t
 
 The project is a standard Next.js 16 App Router app with no server-side state, so it deploys anywhere Next.js runs
 (Vercel, Netlify, a Node host running `npm run build && npm start`). No environment variables are required.
-`next.config.ts` allow-lists `play.pokemonshowdown.com` and `raw.githubusercontent.com` for remote images.
+`next.config.ts` allow-lists `play.pokemonshowdown.com` and `raw.githubusercontent.com` for remote images, keeps the
+sim's validator-only learnset data out of browser bundles, and sets the headers for `/sw.js`, which `next build`
+generates from the build's own asset list.
 
 ## Architecture
 
@@ -117,6 +122,8 @@ src/lib
   game/          Mode logic: daily rotation, boss rush runs, trainer → sets, results → stats, share text
   storage/       SSR-safe localStorage accessors (pc:stats, pc:settings, pc:daily:<date>, pc:battle:<saveKey>, pc:bossrush)
   assets/        Asset-provider abstraction (default: Showdown CDN, gen5ani sprites)
+  engine/        Web Worker that runs team generation and battles, behind a small typed RPC
+  pwa/           Service worker (generated at build time) for offline play
   data/          Shared dex instance, Pokédex index, type colours, PokéAPI cache
 src/data/trainers  One file per trainer (23) + arenas; validated by scripts/validate-trainers.mts
 tests/           Cross-module integration tests
@@ -131,6 +138,8 @@ Key design points:
   which is deterministic, so the restored battle is identical.
 * **Everything is seeded.** Team generation, the battle RNG and the AI's noise all derive from string seeds via the sim's
   `PRNG`, which is what makes the Daily Challenge identical for every player.
+* **The engine runs off the main thread.** Team generation, the sim and the AI run in a Web Worker
+  (`src/lib/engine`), with a same-thread fallback, so submitting a move or resuming a long battle never freezes the page.
 * **Heavy libraries load lazily.** `@pkmn/sim`, `@pkmn/randoms` and `@pkmn/dex` are dynamically imported inside
   functions, so the landing page stays light and all of `src/lib` runs in both Node (tests) and the browser.
 

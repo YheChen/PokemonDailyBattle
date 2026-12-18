@@ -71,6 +71,11 @@ Scripts: `npm run dev`, `npm run build`, `npm run typecheck`, `npm run lint`, `n
   feed every protocol line to `clientBattle.add(line)` **and** call `formatter.formatText(args, kwArgs)` to get text like
   `"Garchomp used **Earthquake**!"`, `"It's super effective!"`, `"The opposing Spiritomb fainted!"`. Strip `**`.
 * `@pkmn/sim` + `@pkmn/randoms` bundle fine for the browser with Next/Turbopack (dynamic `import()` takes ~270 ms, a full battle ~40 ms).
+* `@pkmn/sim`'s `data` module statically imports every generation's learnsets and legality tables (~7 MB of JS) that only
+  its team validator reads. The app never validates teams with the sim, so `next.config.ts` swaps those two modules for
+  empty objects in browser bundles (`scripts/turbopack/sim-learnset-stub-loader.cjs`); Node (tests, scripts, the
+  server) keeps the real data. Learnsets the app needs come from `@pkmn/dex` (`fullLearnset` in `src/lib/data/dex.ts`),
+  loaded lazily: by team generation in the engine worker and by the Pokédex detail page.
 
 ## Directory layout and ownership
 
@@ -79,6 +84,7 @@ src/
   app/                      Next.js routes (App Router). Pages are thin; game logic lives in src/lib.
     layout.tsx globals.css page.tsx (home)
     daily/ battle/ boss-rush/ custom/ trainers/ trainers/[id]/ pokedex/ pokedex/[id]/ stats/ settings/ about/
+    sw.js/route.ts          the service worker script, prerendered at build time
   components/
     layout/   Nav, Shell, Footer
     ui/       Button, Card, Panel, TypeBadge, Modal, StatBar …
@@ -87,6 +93,7 @@ src/
     trainers/ TrainerCard, TrainerGrid
     pokedex/  Pokédex list/detail components
     stats/    Statistics dashboard components
+    pwa/      ServiceWorkerRegistration, OfflineIndicator (mounted in app/layout.tsx)
   lib/
     battle/   types.ts (contract), legal.ts, session.ts, protocol.ts, snapshot.ts, persistence.ts
     ai/       types.ts (contract), index.ts (createOpponentAI), evaluate.ts, damage.ts
@@ -96,16 +103,21 @@ src/
     assets/   provider.ts (asset-provider abstraction; default = Showdown CDN)
     data/     dex.ts (shared Dex instance + helpers), typeColors.ts, pokeapi.ts (cached PokéAPI fetches)
     util/     seed.ts (string → PRNG seed hashing), misc helpers
+    engine/   the battle engine worker: types.ts (EngineApi contract), rpc.ts, api.ts, engine.worker.ts,
+              client.ts (getEngine), battle.ts (EngineBattle)
+    pwa/      serviceWorker.ts (builds /sw.js at build time), sw-template.js (the service worker)
   data/
     trainers/ types.ts, index.ts, arenas.ts, <trainer-id>.ts (one file per trainer)
 scripts/
   validate-trainers.mts     checks every trainer set against the dex + learnsets
+  turbopack/                build-time loaders used by next.config.ts
 tests/                      cross-module integration tests
 ```
 
 Everything under `src/lib` must be importable in Node (vitest) **and** the browser. Never touch `window`/`localStorage` at module
 top level; guard with `typeof window !== 'undefined'`. Heavy libraries (`@pkmn/sim`, `@pkmn/randoms`, `@pkmn/dex`) are
 loaded with dynamic `import()` inside functions so the landing page stays light. Use `import type` for their types.
+Pages reach the battle session, the AI and team generation only through the engine worker (`getEngine()`, below).
 
 Path alias: `@/` → `src/`.
 
@@ -155,6 +167,31 @@ Snapshot (`snapshot.ts`) reads the sim objects directly: `side.pokemon` (request
 `battle.field.weather`, `battle.field.terrain`, `battle.field.pseudoWeather`. For the **opponent** side use
 `pokemon.illusion?.species ?? pokemon.species` for display. Move metadata (`type`, `category`, `basePower`, `accuracy`,
 `priority`, `shortDesc`) comes from `battle.dex.moves.get(id)`.
+
+## Battle engine worker: `src/lib/engine`
+
+Team generation and every battle call from the UI run in a dedicated worker, so the sim, the AI and the data they load
+never block the main thread. `src/lib/battle`, `src/lib/ai` and `src/lib/teams` are unchanged by this and still run
+in Node (tests, scripts); the worker only hosts them.
+
+* `types.ts` is the contract. `EngineApi`: `ping`, `generateTeam`, `createBattle`, `restoreBattle`, `startBattle`,
+  `submitChoice`, `forfeitBattle`, `serializeBattle`, `disposeBattle`. Battles live in the engine and are addressed by
+  id (`BattleHandle`); it keeps at most 8 (the oldest is dropped). Calls that advance a battle return the `TurnResult`
+  together with the serialized save, so the page persists after every submit without a second round trip.
+* `rpc.ts` is a small typed request/response layer over `postMessage` (`serve`, `connect`, `local`). Calls are answered
+  in order, errors keep their name and message, and arguments and results are structured-cloned. `local()` runs the
+  same API on the main thread with the same cloning, so both paths behave alike. To add a capability (for example a
+  search-based Champion AI that needs thinking time), add the method to `EngineApi` and `ENGINE_METHODS` and implement
+  it in `api.ts`; nothing in the RPC layer is battle-specific.
+* `client.ts`: `getEngine()` starts one worker per page on first use with
+  `new Worker(new URL('./engine.worker.ts', import.meta.url), {type: 'module'})` and pings it. Turbopack bundles that
+  as a classic worker (`turbopack-worker-<hash>.js`) that `importScripts` its chunks and reads its bootstrap config from
+  its own URL fragment (`#params=…`). If workers are unavailable or the worker does not answer within 20 s, the engine
+  runs on the main thread (`getEngineMode()` is `'main-thread'`; `BattleScreen` exposes the mode as `data-engine`). If a
+  running worker dies, pending calls reject with `RpcDisconnectedError`, the save is kept, and the next `getEngine()`
+  starts a fresh worker.
+* `battle.ts`: `EngineBattle` is the page-side handle `useBattleController` drives. The controller saves after every
+  accepted submit (and after a forfeit), resumes only a save that `matchesSavedBattle`, and finishes a battle exactly once.
 
 ## AI contract: `src/lib/ai/types.ts`
 
@@ -231,6 +268,34 @@ localStorage keys: `pc:stats` (PlayerStats), `pc:settings` (UserSettings), `pc:d
 only resumed when its saveKey, seed and opponent match the setup being started), `pc:bossrush` (BossRushRun). All accessors are SSR-safe and
 tolerate corrupt JSON (fall back to defaults). See `src/lib/storage/types.ts`.
 
+## Offline and install: `src/lib/pwa`
+
+The app is an installable PWA (`public/manifest.webmanifest`, linked from `app/layout.tsx`). A hand-written service
+worker keeps it playable offline after one online visit. `src/app/sw.js/route.ts` is a `force-static` route
+prerendered by `next build`: it lists that build's `.next/static` files and `public/` files and prepends them, the pages
+to save and a version hash to `sw-template.js` (`SW_CONFIG`). `ServiceWorkerRegistration` registers `/sw.js` in
+production once the page has loaded and the browser is idle; development serves a worker that unregisters itself.
+`next.config.ts` sends `/sw.js` with `Cache-Control: no-cache, no-store, must-revalidate`.
+
+* **Install** precaches everything in `SW_CONFIG` (about 2.3 MB gzip). Hashed files already held by the previous
+  deploy's precache are copied instead of downloaded. Then it activates at once, deletes older precaches and claims open
+  pages.
+* **Pages** (`STATIC_PAGES` in `serviceWorker.ts` plus every `/trainers/<id>`): network first; the fresh copy replaces
+  the saved one. Offline, the saved copy is served (the query string is ignored, so `/battle?trainer=red` uses `/battle`).
+  Pages that are not saved show a small offline notice. A test fails if a new static page is not listed.
+* **`/_next/static/*`**: cache first. Worker scripts are served as a new `Response` so the worker keeps the requested
+  URL with its `#params=…` fragment (a cached response carries the stored URL, and the worker would fail to start).
+* **RSC requests** go to the network. Offline they fail and the Next router falls back to a full navigation, which the
+  service worker answers from the saved pages.
+* **Showdown CDN sprites** (`play.pokemonshowdown.com/sprites/*`): cache first, 30-day expiry, at most 200 entries
+  (oldest dropped). The CDN sends no CORS headers, so these are opaque responses: their status is unreadable and Chrome
+  counts each one as several MB of quota, hence the low cap. The UI's placeholder sprite (`assets.placeholder()`) is
+  pinned in the precache, so Pokémon never seen online still render offline.
+* `OfflineIndicator` shows "Offline · battles still work" while `navigator.onLine` is false.
+
+To test offline behaviour, run a production build (`npm run build && npm start`); the service worker is not active in
+`next dev`.
+
 ## Game modes (`src/lib/game`)
 
 * **Daily** — `dateKey = YYYY-MM-DD` in UTC. `teamSeed = 'daily-team-' + dateKey`, `battleSeed = 'daily-battle-' + dateKey`.
@@ -246,8 +311,8 @@ tolerate corrupt JSON (fall back to defaults). See `src/lib/storage/types.ts`.
 
 ## Battle UI (`src/components/battle`)
 
-`<BattleScreen setup={BattleSetup} onFinish={(result) => …} />` (types in `src/lib/battle/types.ts`). Owns the session,
-the animation queue, the DS-style layout and all menus. Phases: `loading` → `intro` (trainer portrait + "Champion Cynthia
+`<BattleScreen setup={BattleSetup} onFinish={(result) => …} />` (types in `src/lib/battle/types.ts`). Owns the battle (an
+`EngineBattle` in the engine worker, driven by `useBattleController`), the animation queue, the DS-style layout and all menus. Phases: `loading` → `intro` (trainer portrait + "Champion Cynthia
 challenges you!" + both lead send-outs) → `playing` (events animate, then the action menu appears for the current request)
 → `ended` (result overlay with trainer dialogue and buttons). Animations are purely presentational: the authoritative state
 is always the last `BattleSnapshot`; when the queue finishes, the UI snaps to the snapshot before showing the menu.
@@ -270,4 +335,5 @@ Fonts are exposed by `app/layout.tsx` as CSS variables: `--font-display` (Press 
 * No placeholders, no fake simulations. If something can't be done, say so in the final report.
 * Every lib module gets vitest coverage for its contract (deterministic seeds).
 * Components: function components, `'use client'` only where needed. Tailwind utility classes; small CSS modules for keyframes.
-* Keep bundle sanity: dynamic-import the sim/dex in client code.
+* Keep bundle sanity: dynamic-import the sim/dex in client code, and run battle and team-generation work through
+  `getEngine()` so it stays off the main thread.
