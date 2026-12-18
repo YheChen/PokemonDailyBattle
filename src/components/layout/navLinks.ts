@@ -7,6 +7,7 @@ export interface NavLink {
 export const NAV_LINKS: NavLink[] = [
   { href: '/', label: 'Home' },
   { href: '/daily', label: 'Daily' },
+  { href: '/leaderboard', label: 'Leaderboard' },
   { href: '/battle', label: 'Free Battle' },
   { href: '/boss-rush', label: 'Boss Rush' },
   { href: '/trainers', label: 'Trainers' },

@@ -2,6 +2,7 @@
  * Official Daily attempts: one per account per UTC date (the table's primary key), registered when the battle
  * starts and finalized exactly once by a verified (or rejected) submission.
  */
+import { addDaysKey } from '@/lib/account/dates';
 import type { DailyStanding, OfficialDaily } from '@/lib/account/types';
 import { getDailyInfo } from '@/lib/game/daily';
 import { utcDateKey } from '@/lib/util/seed';
@@ -16,10 +17,7 @@ export const SUBMIT_GRACE_HOURS = 2;
 /** Submissions per attempt (transport retries); every semantic failure is final on the first try anyway. */
 export const MAX_SUBMISSIONS = 5;
 
-export function addDays(date: string, days: number): string {
-  const [y, m, d] = date.split('-').map(Number);
-  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
-}
+export const addDays = addDaysKey;
 
 /** The oldest date whose in-progress attempt may still be submitted at `now`. */
 export function oldestOpenDate(now: Date): string {

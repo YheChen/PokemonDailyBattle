@@ -75,7 +75,7 @@ async function createState(url: string): Promise<DbState> {
   const pool = new pg.Pool({
     connectionString: url,
     // Serverless instances serve a handful of concurrent requests; Neon's pooler does the real pooling.
-    max: 5,
+    max: Number(process.env.DATABASE_POOL_MAX) || 5,
     idleTimeoutMillis: 10_000,
     connectionTimeoutMillis: 10_000,
   });

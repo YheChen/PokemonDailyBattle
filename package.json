@@ -5,12 +5,16 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "vercel-build": "tsx scripts/db-migrate.mts && next build",
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run",
     "test:watch": "vitest",
     "validate:trainers": "tsx scripts/validate-trainers.mts",
+    "db:migrate": "tsx scripts/db-migrate.mts",
+    "db:auth-schema": "tsx scripts/db-auth-schema.mts",
+    "db:dev": "tsx scripts/dev-db.mts",
     "check": "npm run typecheck && npm run lint && npm run test && npm run validate:trainers"
   },
   "dependencies": {

@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { PokeBall } from '@/components/ui/PokeBall';
 import { cn } from '@/components/ui/cn';
 import { MobileDrawer } from './MobileDrawer';
+import { AccountNavButton } from '@/components/account/AccountNavButton';
 import { NAV_LINKS, isActiveLink } from './navLinks';
 
 /**
@@ -49,8 +50,14 @@ export function Nav() {
             );
           })}
         </ul>
+        <div className="hidden xl:flex">
+          <AccountNavButton />
+        </div>
 
         <div className="flex items-center gap-2 lg:hidden">
+          <span className="hidden sm:inline-flex">
+            <AccountNavButton />
+          </span>
           <Link href="/daily" className="btn btn-primary btn-sm hidden sm:inline-flex">
             Daily
           </Link>

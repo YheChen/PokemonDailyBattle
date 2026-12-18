@@ -1,7 +1,9 @@
 import type { Metadata, Viewport } from 'next';
 import { Nunito, Press_Start_2P, VT323 } from 'next/font/google';
+import { AccountProvider } from '@/components/account/AccountProvider';
 import { Footer } from '@/components/layout/Footer';
 import { Nav } from '@/components/layout/Nav';
+import { PROVIDER_LABELS, accountsConfigured, devLoginEnabled, enabledProviders } from '@/lib/server/auth';
 import './globals.css';
 
 const display = Press_Start_2P({ weight: '400', subsets: ['latin'], variable: '--font-display', display: 'swap' });
@@ -44,14 +46,19 @@ export const viewport: Viewport = {
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
+  // Accounts are optional: without a database, secret and sign-in provider the provider stays inert.
+  const accounts = accountsConfigured();
+  const providers = accounts ? enabledProviders().map((id) => ({ id, label: PROVIDER_LABELS[id] })) : [];
   return (
     <html lang="en" className={`${display.variable} ${pixel.variable} ${ui.variable} h-full antialiased`}>
       <body className="flex min-h-full flex-col font-ui">
-        <Nav />
-        <main id="main" className="flex flex-1 flex-col">
-          {children}
-        </main>
-        <Footer />
+        <AccountProvider enabled={accounts} providers={providers} devLogin={accounts && devLoginEnabled()}>
+          <Nav />
+          <main id="main" className="flex flex-1 flex-col">
+            {children}
+          </main>
+          <Footer />
+        </AccountProvider>
       </body>
     </html>
   );
