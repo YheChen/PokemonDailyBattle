@@ -42,3 +42,12 @@ next-env.d.ts
 
 # local handover notes (contain machine-specific paths)
 handover.json
+
+# playwright
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/
+# visual baselines are Linux screenshots from CI; local macOS/Windows renders are not committed
+/e2e/__screenshots__/**/*-darwin.png
+/e2e/__screenshots__/**/*-win32.png
