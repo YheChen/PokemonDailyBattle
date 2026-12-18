@@ -16,6 +16,8 @@ export type BattlePhase = 'loading' | 'intro' | 'playing' | 'ended';
 /** How the finished battle was left: `exit` is true for the overlay's Exit / "Exit battle" (the result is recorded either way). */
 export interface BattleFinishMeta {
   exit: boolean;
+  /** The engine's input log of the finished battle (the player's own choices are what an official Daily submits). */
+  inputLog: string[];
 }
 
 export type BattleFinishHandler = (result: BattleResult, meta: BattleFinishMeta) => void;
@@ -271,8 +273,9 @@ export function useBattleController(setup: BattleSetup, onFinish: BattleFinishHa
     (opts?: { exit?: boolean }) => {
       if (!result || finishedRef.current) return;
       finishedRef.current = true;
+      const inputLog = sessionRef.current?.serialize().inputLog ?? [];
       clearSavedBattle(setupRef.current.saveKey);
-      onFinishRef.current(result, { exit: !!opts?.exit });
+      onFinishRef.current(result, { exit: !!opts?.exit, inputLog });
     },
     [result],
   );

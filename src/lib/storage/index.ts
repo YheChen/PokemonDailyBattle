@@ -2,6 +2,9 @@
  * localStorage persistence. Every accessor is SSR-safe (returns defaults on the server) and tolerates corrupt JSON.
  * Keys: pc:stats, pc:settings, pc:daily:<date>, pc:battle:<saveKey> (one slot per battle save key), pc:bossrush.
  * The pre-per-key single slot pc:battle:current is migrated to its own key the first time saves are read.
+ *
+ * While signed in, stats and Daily records live under an account scope (pc:acct:<userId>:…): a mirror of what the
+ * server holds, so every stats view keeps reading the same functions. Signed-out data under pc:stats is left alone.
  */
 import type { BattleResult } from '@/lib/battle/types';
 import { DEFAULT_TEAM_SETTINGS } from '@/lib/teams/types';
@@ -19,9 +22,22 @@ export * from './types';
 export { matchesSavedBattle } from './battleSave';
 
 export const STORAGE_KEYS = {
-  stats: 'pc:stats',
+  /** Player stats: this browser's own, or while signed in the account's mirror of its server stats. */
+  get stats(): string {
+    const account = getStorageScope();
+    return account ? `${ACCOUNT_KEY_PREFIX}${account}:stats` : 'pc:stats';
+  },
+  /** The signed-out stats (what a first sign-in offers to import). */
+  localStats: 'pc:stats',
   settings: 'pc:settings',
-  daily: (date: string) => `pc:daily:${date}`,
+  daily: (date: string) => {
+    const account = getStorageScope();
+    return account ? `${ACCOUNT_KEY_PREFIX}${account}:daily:${date}` : `pc:daily:${date}`;
+  },
+  /** The account the scope belongs to, remembered so a reload renders the signed-in data at once. */
+  account: 'pc:account',
+  /** Results waiting to be sent to the account (Free Battle, Boss Rush, Custom). */
+  outbox: (userId: string) => `${ACCOUNT_KEY_PREFIX}${userId}:outbox`,
   /** One saved battle per save key (daily-<date>, free, custom, bossrush, …). */
   battle: (saveKey: string) => `${BATTLE_KEY_PREFIX}${saveKey}`,
   /** The single slot used before per-key saves; read once and migrated. */
@@ -30,6 +46,35 @@ export const STORAGE_KEYS = {
 } as const;
 
 export const BATTLE_KEY_PREFIX = 'pc:battle:';
+export const ACCOUNT_KEY_PREFIX = 'pc:acct:';
+
+/* ---- account scope ---- */
+let scope: string | null = null;
+let scopeRestored = false;
+const scopeListeners = new Set<() => void>();
+
+/** The signed-in account whose data the stats and Daily accessors read (null when signed out). */
+export function getStorageScope(): string | null {
+  if (!scopeRestored && hasStorage()) {
+    scopeRestored = true;
+    scope = readJSON<{ userId?: string } | null>(STORAGE_KEYS.account, null)?.userId ?? null;
+  }
+  return scope;
+}
+
+export function setStorageScope(userId: string | null): void {
+  getStorageScope();
+  if (scope === userId) return;
+  scope = userId;
+  if (userId) writeJSON(STORAGE_KEYS.account, { userId });
+  else removeKey(STORAGE_KEYS.account);
+  for (const l of scopeListeners) l();
+}
+
+export function subscribeStorageScope(listener: () => void): () => void {
+  scopeListeners.add(listener);
+  return () => scopeListeners.delete(listener);
+}
 
 export const DEFAULT_SETTINGS: UserSettings = {
   playerName: 'Player',
@@ -94,7 +139,15 @@ export function subscribeStorage(listener: Listener): () => void {
 
 /* ---- stats ---- */
 export function getStats(): PlayerStats {
-  const s = readJSON<Partial<PlayerStats>>(STORAGE_KEYS.stats, {});
+  return parseStats(readJSON<Partial<PlayerStats>>(STORAGE_KEYS.stats, {}));
+}
+
+/** This browser's signed-out stats, whatever the scope. */
+export function getLocalStats(): PlayerStats {
+  return parseStats(readJSON<Partial<PlayerStats>>(STORAGE_KEYS.localStats, {}));
+}
+
+function parseStats(s: Partial<PlayerStats>): PlayerStats {
   return { ...DEFAULT_STATS, ...s, trainersDefeated: { ...(s.trainersDefeated ?? {}) }, history: s.history ?? [] };
 }
 
@@ -102,8 +155,9 @@ export function saveStats(stats: PlayerStats): void {
   writeJSON(STORAGE_KEYS.stats, stats);
 }
 
+/** Clears this browser's signed-out stats (an account's stats live on the server). */
 export function resetStats(): void {
-  removeKey(STORAGE_KEYS.stats);
+  removeKey(STORAGE_KEYS.localStats);
 }
 
 export function winRate(stats: PlayerStats): number {
@@ -126,31 +180,39 @@ export function effectiveDailyStreak(
 
 /**
  * Records a finished battle. Daily results also update the streak (consecutive UTC days with a daily win).
- * Returns the updated stats.
+ * While signed in, the result is applied to the account mirror and queued for the server (official Daily
+ * results never go through here: the server verifies them). Returns the updated stats.
  */
 export function recordBattleResult(result: BattleResult, opts: { dailyDate?: string } = {}): PlayerStats {
-  const stats = getStats();
-  stats.totalBattles += 1;
+  const stats = applyBattleResult(getStats(), result, opts);
+  saveStats(stats);
+  if (getStorageScope() && result.mode !== 'daily') enqueueAccountEvent({ id: eventId(), type: 'battle', result });
+  return stats;
+}
+
+/** `stats` with one more finished battle (pure). */
+export function applyBattleResult(stats: PlayerStats, result: BattleResult, opts: { dailyDate?: string } = {}): PlayerStats {
+  const next: PlayerStats = { ...stats, trainersDefeated: { ...stats.trainersDefeated } };
+  next.totalBattles += 1;
   if (result.won) {
-    stats.wins += 1;
-    if (result.trainerId) stats.trainersDefeated[result.trainerId] = (stats.trainersDefeated[result.trainerId] ?? 0) + 1;
+    next.wins += 1;
+    if (result.trainerId) next.trainersDefeated[result.trainerId] = (next.trainersDefeated[result.trainerId] ?? 0) + 1;
   } else {
-    stats.losses += 1;
+    next.losses += 1;
   }
   if (opts.dailyDate) {
     if (result.won) {
-      const prev = stats.lastDailyDate;
+      const prev = next.lastDailyDate;
       const consecutive = prev ? daysBetween(prev, opts.dailyDate) === 1 : false;
-      stats.currentDailyStreak = consecutive ? stats.currentDailyStreak + 1 : 1;
-      stats.longestDailyStreak = Math.max(stats.longestDailyStreak, stats.currentDailyStreak);
+      next.currentDailyStreak = consecutive ? next.currentDailyStreak + 1 : 1;
+      next.longestDailyStreak = Math.max(next.longestDailyStreak, next.currentDailyStreak);
     } else {
-      stats.currentDailyStreak = 0;
+      next.currentDailyStreak = 0;
     }
-    stats.lastDailyDate = opts.dailyDate;
+    next.lastDailyDate = opts.dailyDate;
   }
-  stats.history = [result, ...stats.history].slice(0, 100);
-  saveStats(stats);
-  return stats;
+  next.history = [result, ...next.history].slice(0, 100);
+  return next;
 }
 
 export function recordBossRushBest(defeated: number): PlayerStats {
@@ -158,8 +220,82 @@ export function recordBossRushBest(defeated: number): PlayerStats {
   if (defeated > stats.bestBossRush) {
     stats.bestBossRush = defeated;
     saveStats(stats);
+    if (getStorageScope()) enqueueAccountEvent({ id: eventId(), type: 'bossRushBest', defeated });
   }
   return stats;
+}
+
+/* ---- the signed-in account's mirror (written by the account provider from server responses) ---- */
+export function accountStatsKey(userId: string): string {
+  return `${ACCOUNT_KEY_PREFIX}${userId}:stats`;
+}
+
+export function accountDailyKey(userId: string, date: string): string {
+  return `${ACCOUNT_KEY_PREFIX}${userId}:daily:${date}`;
+}
+
+function pendingDailyKey(userId: string): string {
+  return `${ACCOUNT_KEY_PREFIX}${userId}:pending-daily`;
+}
+
+/** A finished official Daily whose verification has not completed (kept to retry after a network failure). */
+export interface PendingDailyRun {
+  date: string;
+  lead: number;
+  choices: string[];
+  forfeited: boolean;
+  claim: { won: boolean; turns?: number; pokemonLeft?: number } | null;
+  result: BattleResult;
+}
+
+export function getPendingDaily(userId: string): PendingDailyRun | null {
+  return readJSON<PendingDailyRun | null>(pendingDailyKey(userId), null);
+}
+
+export function savePendingDaily(userId: string, run: PendingDailyRun): void {
+  writeJSON(pendingDailyKey(userId), run);
+}
+
+export function clearPendingDaily(userId: string): void {
+  removeKey(pendingDailyKey(userId));
+}
+
+/* ---- results waiting for the account ---- */
+export type AccountEvent =
+  | { id: string; type: 'battle'; result: BattleResult }
+  | { id: string; type: 'bossRushBest'; defeated: number };
+
+let outboxListener: ((userId: string) => void) | null = null;
+
+/** Called whenever a result is queued for the signed-in account (the account provider sends the queue). */
+export function setAccountOutboxListener(listener: ((userId: string) => void) | null): void {
+  outboxListener = listener;
+}
+
+function eventId(): string {
+  const c = typeof crypto !== 'undefined' ? crypto : undefined;
+  if (c?.randomUUID) return c.randomUUID();
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+export function getAccountOutbox(userId: string): AccountEvent[] {
+  const list = readJSON<AccountEvent[]>(STORAGE_KEYS.outbox(userId), []);
+  return Array.isArray(list) ? list : [];
+}
+
+function enqueueAccountEvent(event: AccountEvent): void {
+  const userId = getStorageScope();
+  if (!userId) return;
+  writeJSON(STORAGE_KEYS.outbox(userId), [...getAccountOutbox(userId), event]);
+  outboxListener?.(userId);
+}
+
+/** Drops events the server has applied. */
+export function removeFromAccountOutbox(userId: string, ids: readonly string[]): void {
+  const done = new Set(ids);
+  const rest = getAccountOutbox(userId).filter((e) => !done.has(e.id));
+  if (rest.length) writeJSON(STORAGE_KEYS.outbox(userId), rest);
+  else removeKey(STORAGE_KEYS.outbox(userId));
 }
 
 /** Whole days from date key `a` to date key `b` (YYYY-MM-DD, UTC); negative when `b` is earlier. */

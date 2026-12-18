@@ -5,12 +5,16 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "vercel-build": "tsx scripts/db-migrate.mts && next build",
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run",
     "test:watch": "vitest",
     "validate:trainers": "tsx scripts/validate-trainers.mts",
+    "db:migrate": "tsx scripts/db-migrate.mts",
+    "db:auth-schema": "tsx scripts/db-auth-schema.mts",
+    "db:dev": "tsx scripts/dev-db.mts",
     "check": "npm run typecheck && npm run lint && npm run test && npm run validate:trainers"
   },
   "dependencies": {
@@ -25,13 +29,19 @@
     "@pkmn/types": "^4.0.0",
     "@pkmn/view": "^0.7.3",
     "@smogon/calc": "^0.12.0",
+    "@vercel/functions": "^4.0.4",
+    "better-auth": "^1.7.30",
     "next": "16.4.2",
+    "pg": "^8.23.1",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@electric-sql/pglite-socket": "^0.3.4",
     "@tailwindcss/turbopack": "^4",
     "@types/node": "^20",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",

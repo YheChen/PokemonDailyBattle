@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { PokeBall } from '@/components/ui/PokeBall';
 import { cn } from '@/components/ui/cn';
 import { MobileDrawer } from './MobileDrawer';
+import { AccountNavButton } from '@/components/account/AccountNavButton';
 import { NAV_LINKS, isActiveLink } from './navLinks';
 
 /**
@@ -28,7 +29,7 @@ export function Nav() {
           </span>
         </Link>
 
-        <ul className="hidden items-center gap-1 lg:flex">
+        <ul className="hidden items-center gap-0.5 lg:flex xl:gap-1">
           {NAV_LINKS.map((link) => {
             const active = isActiveLink(pathname, link.href);
             return (
@@ -37,9 +38,9 @@ export function Nav() {
                   href={link.href}
                   aria-current={active ? 'page' : undefined}
                   className={cn(
-                    'relative block rounded px-3 py-2 text-sm font-extrabold transition-colors',
+                    'relative block whitespace-nowrap rounded px-2 py-2 text-sm font-extrabold transition-colors xl:px-3',
                     active ? 'text-yellow' : 'text-muted hover:text-text',
-                    'after:absolute after:inset-x-3 after:-bottom-[0.95rem] after:h-[3px] after:rounded-full after:bg-yellow after:transition-opacity',
+                    'after:absolute after:inset-x-2 after:-bottom-[0.95rem] xl:after:inset-x-3 after:h-[3px] after:rounded-full after:bg-yellow after:transition-opacity',
                     active ? 'after:opacity-100' : 'after:opacity-0',
                   )}
                 >
@@ -49,8 +50,14 @@ export function Nav() {
             );
           })}
         </ul>
+        <div className="hidden xl:flex">
+          <AccountNavButton />
+        </div>
 
         <div className="flex items-center gap-2 lg:hidden">
+          <span className="hidden sm:inline-flex">
+            <AccountNavButton />
+          </span>
           <Link href="/daily" className="btn btn-primary btn-sm hidden sm:inline-flex">
             Daily
           </Link>
