@@ -1,14 +1,16 @@
 # Pokémon Daily Battle
 
 A browser Pokémon battle game. You get six random Pokémon from Generations 1–9 and face iconic trainers
-(Red, Cynthia, Steven, Leon, N, …). Every battle is resolved by the real Pokémon Showdown engine
-(`@pkmn/sim`) running entirely in your browser, drawn in a DS-era battle UI with Showdown's Gen 5 animated sprites.
+(Red, Cynthia, Steven, Leon, N, …). The Pokémon Showdown engine (`@pkmn/sim`) runs battles in your browser.
+Optional accounts sync stats across devices and let the server verify Daily results for the leaderboard.
 
 ## Modes
 
 | Route | Mode |
 | --- | --- |
-| `/daily` | **Daily Challenge** — one deterministic team and opponent per UTC day, one official attempt, streaks and a shareable result. |
+| `/daily` | **Daily Challenge** — the same team and opponent for everyone each UTC day. Sign in for one official attempt per day. |
+| `/signin` | Choose a public trainer name and optionally import this browser's record on first sign-in. |
+| `/leaderboard` | Verified Daily results and all-time win streaks. Use `?date=YYYY-MM-DD` for an earlier Daily. |
 | `/battle` | **Free Battle** — pick a trainer, generate (and reroll) a team, choose a lead, battle. |
 | `/boss-rush` | **Boss Rush** — all 23 trainers in ascending difficulty; optionally keep one team for the whole run. |
 | `/custom` | **Custom Battle** — every setting exposed: opponent, generations, level, mode, legendaries, AI difficulty, format. |
@@ -21,19 +23,37 @@ A browser Pokémon battle game. You get six random Pokémon from Generations 1�
 
 ## Setup
 
-Requirements: Node 20+ (Node 25 is used in development) and npm.
+Use Node 24 (the version used in CI) and npm.
 
 ```bash
 npm install
 npm run dev        # http://localhost:3000
 ```
 
-The app has no backend. All progress (stats, settings, daily records, the in-progress battle for refresh-resume)
-is stored in `localStorage`. Sprites, trainer portraits and battle backgrounds are loaded from the
-Pokémon Showdown CDN; Pokédex flavor text comes from PokéAPI (cached in `localStorage` for 7 days).
+Signed-out play needs no environment variables. The browser saves progress and settings in `localStorage`.
+Sprites, trainer portraits and backgrounds come from the Pokémon Showdown CDN. Pokédex flavor text comes
+from PokéAPI and stays cached for seven days.
 
-The game is an installable web app. After one online visit a service worker keeps the home page, Free Battle, the
-Daily Challenge and the other main pages working offline; sprites are cached as you see them.
+In production, a service worker caches the main pages and battle engine after an online visit. You can play
+Free Battle and the signed-out Daily offline. Official attempts need a connection to start. If verification
+is interrupted, reconnect with the same account before 02:00 UTC the next day so the browser can retry.
+
+### Try accounts locally
+
+Run `npm run db:dev` in one terminal. It applies the migrations to an in-memory Postgres database (PGlite)
+on loopback. Stopping it discards the data. Start Next.js in a second terminal with a temporary secret.
+
+```bash
+DATABASE_URL=postgresql://postgres@127.0.0.1:54329/postgres \
+DATABASE_POOL_MAX=1 BETTER_AUTH_SECRET="$(openssl rand -hex 32)" DEV_LOGIN=1 \
+npm run dev -- --hostname 127.0.0.1
+```
+
+Open [local sign-in](http://127.0.0.1:3000/signin) and select **Sign in as test player**. This shortcut
+works only in development on localhost. Use it only with a disposable database.
+
+The optional one-time import copies totals, trainer wins, Boss Rush best and recent history. The signed-out
+record stays on this device. Account streaks count only verified Daily wins.
 
 ## Scripts
 
@@ -46,7 +66,11 @@ Daily Challenge and the other main pages working offline; sprites are cached as 
 | `npm test` | Vitest: unit tests under `src/**/*.test.ts` and the cross-module suite in `tests/integration.test.ts`. |
 | `npm run validate:trainers [-- id…]` | Checks every trainer set against the Gen 9 dex and learnsets. |
 | `npm run check` | typecheck + lint + test + validate:trainers. |
+| `npm run db:dev` | Start a disposable local Postgres database with the schema applied. |
+| `npm run db:migrate` | Apply pending SQL files from `db/migrations` to the database in the shell environment. |
+| `npm run db:auth-schema` | Compare the migrated schema with Better Auth in PGlite. Prints missing SQL and exits nonzero on drift. |
 | `npm run e2e` | Playwright end-to-end suite against `next start` on the last `npm run build`. See [End-to-end tests](#end-to-end-tests). |
+| `npm run e2e:accounts` | Run a signed-in Daily in Chromium with its own dev server and temporary database. |
 
 Standalone TypeScript scripts run with `npx tsx file.mts`.
 
@@ -62,16 +86,21 @@ npm run e2e                       # starts `next start` on port 3210, runs the s
 npx playwright show-report        # HTML report of the last run, with traces for failures
 ```
 
-Every test starts with `pc:settings` set to `{"battleSpeed":"instant"}`, so battles don't wait on animations. It
-also starts without third-party network access: Showdown CDN requests get a 1×1 PNG, PokéAPI answers from a stub,
-and anything else is blocked and fails the test. `Math.random` is seeded per test and page load, so Free Battle
-teams and battles repeat from run to run, and every test that reads the date pins the page clock. An uncaught
-error, a `console.error` or a failing request to the app fails the test.
+The shared fixture selects instant battles and seeds `Math.random` per test and page load. The default configuration
+blocks service workers so Playwright can stub Showdown images and PokéAPI responses. Uncaught errors, `console.error` and
+failed app requests fail these tests. The offline test enables the service worker, takes Chromium offline
+and checks that the Web Worker can still play a turn.
 
 The suite covers the home page's challenger, Free Battle (lead change, FIGHT, POKÉMON, reload and Resume on the
 same turn, forfeit, the battle in `/stats`), Daily (start, Exit battle and Leave, Resume offered, Give up recorded
 as a loss), Boss Rush and Custom battle starts, the Pokédex search and detail page, and screenshots of the battle
 screen.
+
+Run `npm run e2e:accounts` separately with any existing `next dev` for this checkout stopped.
+`playwright.accounts.config.ts` starts its own PGlite database on port 54339 and Next dev server on port
+3211 with a fresh secret. It ignores `E2E_BASE_URL` and uses the server's actual UTC day. The test signs in,
+imports local stats and resumes a battle with the account API unavailable. It interrupts the first submission,
+checks the retried moves and verified rank, and confirms that signing out restores the local record.
 
 | Variable | Effect |
 | --- | --- |
@@ -90,19 +119,36 @@ at both widths. Fonts and anti-aliasing differ between operating systems, so the
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on every pull request and every push to `main`: `npm ci`, typecheck, lint, Vitest,
-trainer validation, `next build`, then the Playwright suite, screenshots included, against `next start` on that
-build. It caches npm's download cache and `.next/cache`. It runs in the `mcr.microsoft.com/playwright` image, whose
-tag must match the `@playwright/test` version in `package.json`, so bump them together. Every run uploads the HTML
-report as the `playwright-report` artifact, with a trace for each failed attempt, including one that passed on retry.
+`.github/workflows/ci.yml` runs on pull requests and pushes to `main`. It runs type checking, ESLint,
+Vitest, trainer validation and the Better Auth schema check (`npm run db:auth-schema`) before building the app.
+CI runs the production Playwright suite including screenshots, followed by `npm run e2e:accounts`. Neither
+suite needs production credentials. The `playwright-report` artifact includes the production suite's HTML
+report and traces for failed attempts. Keep the `mcr.microsoft.com/playwright` image tag in sync with the
+`@playwright/test` version in `package.json`.
 
 Vercel builds and deploys on its own, whatever CI says. To keep a failing change out of `main`, protect the branch
 in the repository settings: require a pull request before merging, and require the **Build and test** status check.
 
 ## Deploy
 
-The project is a standard Next.js 16 App Router app with no server-side state, so it deploys anywhere Next.js runs
-(Vercel, Netlify, a Node host running `npm run build && npm start`). No environment variables are required.
+For signed-out play, deploy the Next.js App Router app with `npm run build && npm start`. To enable accounts,
+set these server-side variables before building and make them available at runtime. Rebuild after changing them.
+
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` or `POSTGRES_URL` | PostgreSQL connection string. Use the pooled URL for Neon. |
+| `BETTER_AUTH_SECRET` | A stable secret for this environment. Generate once with `openssl rand -hex 32`. |
+| `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` | Configure at least one OAuth provider. Google and Discord use the same variable names with `GOOGLE_` or `DISCORD_` in place of `GITHUB_`. |
+| `BETTER_AUTH_URL` | Public origin for self-hosting. Vercel supplies deployment hosts automatically. Use `AUTH_ALLOWED_HOSTS` for additional comma-separated hosts. |
+
+Register the callback `https://<host>/api/auth/callback/<provider>` for each configured provider
+(`github`, `google` or `discord`). Keep secrets out of source control and client-side variables.
+
+**Isolate previews.** Use a separate database or Neon branch, secret and OAuth callback for each preview,
+or omit the database URL and leave accounts off. The `vercel-build` script migrates **any configured database**
+before `next build`, even if OAuth is disabled. On other hosts, run `npm run db:migrate` with the database URL
+exported before deploying. A plain `npm run build` skips migrations.
+
 `next.config.ts` allow-lists `play.pokemonshowdown.com` and `raw.githubusercontent.com` for remote images, keeps the
 sim's validator-only learnset data out of browser bundles, and sets the headers for `/sw.js`, which `next build`
 generates from the build's own asset list.
@@ -112,15 +158,18 @@ generates from the build's own asset list.
 The full module contract is in [`ARCHITECTURE.md`](./ARCHITECTURE.md). In short:
 
 ```
-src/app          Next.js routes (thin pages; metadata + a client component in <Suspense>)
-src/components   layout/ ui/ battle/ team/ modes/ trainers/ pokedex/ stats/ settings/ home/
+db/migrations    Ordered SQL migrations for Better Auth and the game tables
+src/app          Next.js pages and API route handlers
+src/components   layout/ ui/ battle/ team/ modes/ trainers/ pokedex/ stats/ settings/ home/ account/
 src/lib
+  account/       Account API client and shared types
+  server/        Better Auth, Postgres, Daily verification and leaderboard queries
   battle/        Session wrapper around @pkmn/sim: createBattleSession / restoreBattleSession,
                  protocol → BattleEvent parsing (@pkmn/protocol + @pkmn/view text), snapshots, legal choices
   ai/            Opponent AI (normal / hard / champion) scored with @smogon/calc damage estimates
   teams/         Deterministic random team generation (@pkmn/randoms sets + learnset fallback + EV spreads)
   game/          Mode logic: daily rotation, boss rush runs, trainer → sets, results → stats, share text
-  storage/       SSR-safe localStorage accessors (pc:stats, pc:settings, pc:daily:<date>, pc:battle:<saveKey>, pc:bossrush)
+  storage/       SSR-safe localStorage accessors, account mirrors and pending sync
   assets/        Asset-provider abstraction (default: Showdown CDN, gen5ani sprites)
   engine/        Web Worker that runs team generation and battles, behind a small typed RPC
   pwa/           Service worker (generated at build time) for offline play
@@ -138,10 +187,10 @@ Key design points:
   which is deterministic, so the restored battle is identical.
 * **Everything is seeded.** Team generation, the battle RNG and the AI's noise all derive from string seeds via the sim's
   `PRNG`, which is what makes the Daily Challenge identical for every player.
-* **The engine runs off the main thread.** Team generation, the sim and the AI run in a Web Worker
-  (`src/lib/engine`), with a same-thread fallback, so submitting a move or resuming a long battle never freezes the page.
+* **The browser uses a Web Worker.** Team generation, the sim and the AI run in `src/lib/engine`, with a
+  main-thread fallback if worker startup fails. The server independently replays official Daily choices.
 * **Heavy libraries load lazily.** `@pkmn/sim`, `@pkmn/randoms` and `@pkmn/dex` are dynamically imported inside
-  functions, so the landing page stays light and all of `src/lib` runs in both Node (tests) and the browser.
+  functions so the landing page stays light.
 
 ## Credits and disclaimer
 

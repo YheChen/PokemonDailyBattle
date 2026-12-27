@@ -10,6 +10,7 @@ import { Spinner } from '@/components/ui/Spinner';
 import { Toggle } from '@/components/ui/Toggle';
 import { cn } from '@/components/ui/cn';
 import { AssetInfo } from './AssetInfo';
+import { AccountPanel } from '@/components/account/AccountPanel';
 import { DangerZone } from './DangerZone';
 import { TeamSettingsFields } from './TeamSettingsFields';
 
@@ -53,6 +54,7 @@ export function SettingsForm() {
 
   return (
     <div className="space-y-8">
+      <AccountPanel />
       <Panel title="Player">
         <div className="flex flex-col gap-1.5 sm:max-w-sm">
           <label htmlFor="player-name" className="text-xs font-extrabold uppercase tracking-wide text-muted">

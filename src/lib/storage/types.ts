@@ -49,6 +49,19 @@ export interface DailyRecord {
   status: 'in-progress' | 'won' | 'lost';
   result?: BattleResult;
   startedAt: string;
+  /** Present for a signed-in player's official attempt (mirrored from the server). */
+  official?: OfficialDailyInfo;
+}
+
+export interface OfficialDailyInfo {
+  /** Server status; `pending` while the finished battle waits for (or retries) verification. */
+  status: 'pending' | 'in_progress' | 'won' | 'lost' | 'rejected' | 'abandoned';
+  /** Lead registered when the attempt started (generated team order). */
+  lead: number;
+  rejectReason?: string | null;
+  /** Rank on the day's leaderboard and how many finished, once verified. */
+  rank?: number;
+  players?: number;
 }
 
 export interface SavedBattle {

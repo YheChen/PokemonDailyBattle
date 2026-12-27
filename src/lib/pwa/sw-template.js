@@ -68,6 +68,8 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
 
   if (url.origin === self.location.origin) {
+    // Let the browser handle API requests, including OAuth redirect navigations.
+    if (url.pathname === '/api' || url.pathname.startsWith('/api/')) return;
     if (request.mode === 'navigate') event.respondWith(navigation(event, url));
     else if (request.headers.has('RSC')) return; // flight data: network only (see the header comment)
     else if (isImmutable(url.pathname)) event.respondWith(immutableAsset(event));

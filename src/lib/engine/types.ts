@@ -11,6 +11,8 @@ import type { RpcMethod } from './rpc';
 /** How the opponent agent of a battle is built inside the engine. */
 export interface AgentSpec {
   difficulty: Difficulty;
+  /** Daily replay is only valid against the generated trainer AI. */
+  requireTrainerAI?: boolean;
 }
 
 /** A battle living inside the engine, as returned by `createBattle` / `restoreBattle`. */

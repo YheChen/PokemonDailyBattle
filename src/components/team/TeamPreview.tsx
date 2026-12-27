@@ -116,14 +116,14 @@ export function TeamPreview({
           ) : null}
         </div>
       ) : loading || !sets.length ? (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3" aria-busy="true" aria-live="polite">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3" aria-busy="true" aria-live="polite">
           {Array.from({ length: 6 }, (_, i) => (
             <PokemonCardSkeleton key={i} />
           ))}
           <span className="sr-only">Generating your team…</span>
         </div>
       ) : (
-        <div role="radiogroup" aria-label="Your team — choose a lead" className={cn('grid gap-4 md:grid-cols-2 xl:grid-cols-3', disabled && 'pointer-events-none opacity-70')}>
+        <div role="radiogroup" aria-label="Your team — choose a lead" className={cn('grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3', disabled && 'pointer-events-none opacity-70')}>
           {sets.map((set, i) => (
             <PokemonCard
               key={`${set.species}-${i}`}

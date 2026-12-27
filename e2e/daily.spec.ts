@@ -5,8 +5,7 @@ import { expect, test } from './fixtures';
 
 /**
  * The daily trainer and team depend on the UTC date, so the page clock is pinned to keep this test the
- * same every day. Some days' teams make the page wider than a phone (see layout.spec.ts); this day's
- * team does not.
+ * same every day.
  */
 const DAILY_DATE = '2026-01-01';
 
@@ -52,4 +51,13 @@ test('daily: start, leave mid-battle, resume is offered, giving up records a los
     await expect(rows).toHaveCount(2);
     for (const text of ['Daily', trainer.name, 'Lost', '(forfeit)']) await expect(rows.nth(1)).toContainText(text);
   });
+});
+
+test('daily: an open page rolls over at UTC midnight', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-01-01T23:59:59Z'));
+  await page.goto('/daily');
+  await expect(page.getByRole('heading', { level: 1, name: '2026-01-01 UTC' })).toBeVisible();
+  await page.clock.setFixedTime(new Date('2026-01-02T00:00:01Z'));
+  await expect(page.getByRole('heading', { level: 1, name: '2026-01-02 UTC' })).toBeVisible();
+  await expect(page.getByRole('timer')).toContainText('23h 59m 59s');
 });

@@ -71,7 +71,7 @@ export function PokemonCard({ set, index, isLead, onSelect, dex, role, className
           <PokemonSprite species={set.species} shiny={set.shiny} variant="front" size={88} />
         </div>
         <div className="min-w-0 flex-1 space-y-1.5">
-          <h3 className="truncate font-display text-[0.7rem] uppercase leading-relaxed sm:text-xs" title={displayName}>
+          <h3 className="wrap-anywhere pr-4 font-display text-[0.7rem] uppercase leading-relaxed sm:text-xs" title={displayName}>
             {displayName}
           </h3>
           <div className="flex flex-wrap items-center gap-1.5">

@@ -69,7 +69,8 @@ export default function AboutPage() {
           <li>Teams are generated from Showdown&apos;s own random-battle set tables, with competitive EV spreads and natures.</li>
           <li>The Daily Challenge seed is derived from the UTC date, so everyone fights the same trainer with the same team.</li>
           <li>Opponent AI estimates damage with the Smogon calculator and picks moves, switches and Mega Evolutions accordingly.</li>
-          <li>Your stats, settings and in-progress battle are stored only in your browser (localStorage). Nothing is uploaded.</li>
+          <li>Settings and battle saves stay in this browser. Signed-out stats stay here unless you choose to import them.</li>
+          <li>If you sign in, the server stores your profile and results and replays your Daily moves to verify your score. The leaderboard shows your chosen trainer name.</li>
         </ul>
       </Panel>
 

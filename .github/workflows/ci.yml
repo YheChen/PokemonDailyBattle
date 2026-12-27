@@ -54,6 +54,7 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run validate:trainers
+      - run: npm run db:auth-schema
       - run: npm run build
 
       # Playwright starts `next start` on the build above (see playwright.config.ts).
@@ -62,6 +63,10 @@ jobs:
         run: npm run e2e
         env:
           E2E_VISUAL: 1
+
+      - name: Signed-in Daily with a temporary database
+        if: ${{ !inputs.update_snapshots }}
+        run: npm run e2e:accounts
 
       - name: Regenerate visual baselines
         if: ${{ inputs.update_snapshots }}

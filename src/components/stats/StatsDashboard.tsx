@@ -1,4 +1,5 @@
 'use client';
+import { useAccount } from '@/components/account/AccountProvider';
 import { useHydrated, useStats } from '@/lib/storage/useStorage';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -16,6 +17,7 @@ import { TrainersDefeated } from './TrainersDefeated';
 export function StatsDashboard() {
   const hydrated = useHydrated();
   const stats = useStats();
+  const signedIn = useAccount().status === 'signed-in';
 
   if (!hydrated) {
     return (
@@ -59,11 +61,17 @@ export function StatsDashboard() {
         <BattleHistory history={stats.history} />
       </Panel>
 
-      <Panel title="Danger zone" actions={<ResetStatsButton />}>
-        <p className="text-sm text-muted">
-          Resetting wipes every number on this page. Settings and today&apos;s daily attempt are not affected.
+      {signedIn ? (
+        <p className="text-center text-xs text-muted">
+          Signed in: these numbers come from your account. Daily streaks count server-verified Daily wins only.
         </p>
-      </Panel>
+      ) : (
+        <Panel title="Danger zone" actions={<ResetStatsButton />}>
+          <p className="text-sm text-muted">
+            Resetting wipes every number on this page. Settings and today&apos;s daily attempt are not affected.
+          </p>
+        </Panel>
+      )}
     </div>
   );
 }

@@ -70,7 +70,9 @@ describe('service worker manifest', () => {
       }
     };
     walk(appDir, '');
-    const staticRoutes = routes.filter((r) => !r.includes('[') && !r.startsWith('/dev'));
+    // Both routes read request-specific data and must never be saved for offline use.
+    const dynamicRoutes = new Set(['/signin', '/leaderboard']);
+    const staticRoutes = routes.filter((r) => !dynamicRoutes.has(r) && !r.includes('[') && !r.startsWith('/dev'));
     expect([...staticRoutes].sort()).toEqual([...STATIC_PAGES].sort());
     expect(offlinePages()).toEqual([...STATIC_PAGES, ...TRAINERS.map((t) => `/trainers/${t.id}`)]);
   });
@@ -292,6 +294,17 @@ describe('service worker runtime', () => {
     const res = (await worker.request(navigate('/pokedex/25')))!;
     expect(res.status).toBe(503);
     expect(await res.text()).toContain("You're offline");
+  });
+
+  it('never intercepts account APIs or OAuth navigations, including offline', async () => {
+    const worker = await installed();
+    net.state.offline = true;
+    expect(await worker.request(new Request(`${ORIGIN}/api/account`))).toBeNull();
+    expect(await worker.request(navigate('/api/auth/callback/github?code=test'))).toBeNull();
+    for (const path of ['/signin', '/leaderboard']) {
+      expect(await storage.match(path)).toBeUndefined();
+      expect((await worker.request(navigate(path)))?.status).toBe(503);
+    }
   });
 
   it('leaves RSC requests to the network', async () => {

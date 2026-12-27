@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
-import { subscribeStorage, getStats, getSettings, DEFAULT_SETTINGS, STORAGE_KEYS } from './index';
+import { subscribeStorage, subscribeStorageScope, getStats, getStorageScope, getSettings, DEFAULT_SETTINGS, STORAGE_KEYS } from './index';
 import { DEFAULT_STATS, type PlayerStats, type UserSettings } from './types';
 
 /**
@@ -25,9 +25,16 @@ export function useStorageRaw(key: string): string | null {
   return useSyncExternalStore(subscribe, get, () => null);
 }
 
-/** Parsed + default-merged player stats, reactive to changes. */
+/** The signed-in account whose stats and Daily records are shown (null when signed out or on the server). */
+export function useStorageScope(): string | null {
+  return useSyncExternalStore(subscribeStorageScope, getStorageScope, () => null);
+}
+
+/** Parsed + default-merged player stats (the account's while signed in), reactive to changes. */
 export function useStats(): PlayerStats {
+  const scope = useStorageScope();
   const raw = useStorageRaw(STORAGE_KEYS.stats);
+  void scope;
   // useMemo keyed on the raw string: the same stored JSON yields the same object identity.
   return useMemo(() => (raw == null ? DEFAULT_STATS : getStats()), [raw]);
 }

@@ -21,6 +21,8 @@ export type BattlePhase = 'loading' | 'intro' | 'playing' | 'ended';
 /** How the finished battle was left: `exit` is true for the overlay's Exit / "Exit battle" (the result is recorded either way). */
 export interface BattleFinishMeta {
   exit: boolean;
+  /** The engine's input log of the finished battle (the player's own choices are what an official Daily submits). */
+  inputLog: string[];
 }
 
 export type BattleFinishHandler = (result: BattleResult, meta: BattleFinishMeta) => void;
@@ -88,7 +90,7 @@ async function boot(setup: BattleSetup): Promise<Booted> {
     if (saved) {
       if (matchesSavedBattle(saved, setup)) {
         try {
-          const battle = await EngineBattle.restore(saved.serialized, difficulty);
+          const battle = await EngineBattle.restore(saved.serialized, difficulty, setup.mode === 'daily');
           const forfeited = saved.serialized.inputLog.some((l) => l.startsWith('>forcewin p2'));
           return { battle, resumed: true, forfeited };
         } catch (err) {
@@ -104,7 +106,7 @@ async function boot(setup: BattleSetup): Promise<Booted> {
       }
     }
   }
-  const battle = await EngineBattle.create(setup.config, difficulty);
+  const battle = await EngineBattle.create(setup.config, difficulty, setup.mode === 'daily');
   return { battle, resumed: false, forfeited: false };
 }
 
@@ -126,6 +128,9 @@ export function useBattleController(setup: BattleSetup, onFinish: BattleFinishHa
   const [forfeited, setForfeited] = useState(false);
 
   const battleRef = useRef<EngineBattle | null>(null);
+  // Keep the last engine log in memory even if localStorage is unavailable. A restored
+  // battle can already be over, so seed it before the first submit or forfeit.
+  const inputLogRef = useRef<string[]>([]);
   const snapshotRef = useRef<BattleSnapshot | null>(null);
   const forfeitedRef = useRef(false);
   const finishedRef = useRef(false);
@@ -161,6 +166,7 @@ export function useBattleController(setup: BattleSetup, onFinish: BattleFinishHa
    * but only while that save is this battle's: it never overwrites another battle's save.
    */
   const persist = useCallback((battle: EngineBattle, save: SerializedBattle) => {
+    inputLogRef.current = save.inputLog;
     const current = setupRef.current;
     if (!current.saveKey) return;
     const ownSetup: BattleSetup = { ...current, config: battle.config };
@@ -184,6 +190,7 @@ export function useBattleController(setup: BattleSetup, onFinish: BattleFinishHa
           return;
         }
         battleRef.current = battle;
+        inputLogRef.current = battle.initialSave.inputLog;
         setEngine(getEngineMode());
         const snap0 = battle.initialSnapshot;
         snapshotRef.current = snap0;
@@ -342,7 +349,7 @@ export function useBattleController(setup: BattleSetup, onFinish: BattleFinishHa
       if (!result || finishedRef.current) return;
       finishedRef.current = true;
       clearSavedBattle(setupRef.current.saveKey);
-      onFinishRef.current(result, { exit: !!opts?.exit });
+      onFinishRef.current(result, { exit: !!opts?.exit, inputLog: inputLogRef.current });
     },
     [result],
   );

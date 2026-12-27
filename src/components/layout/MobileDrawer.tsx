@@ -5,7 +5,9 @@ import { createPortal } from 'react-dom';
 import { PokeBall } from '@/components/ui/PokeBall';
 import { useHydrated } from '@/lib/storage/useStorage';
 import { cn } from '@/components/ui/cn';
-import { NAV_LINKS, isActiveLink } from './navLinks';
+import { AccountNavButton } from '@/components/account/AccountNavButton';
+import { useAccount } from '@/components/account/AccountProvider';
+import { navLinks, isActiveLink } from './navLinks';
 
 export interface MobileDrawerProps {
   open: boolean;
@@ -20,6 +22,7 @@ export interface MobileDrawerProps {
  * sticky header's backdrop filter cannot capture its fixed positioning.
  */
 export function MobileDrawer({ open, onClose, pathname }: MobileDrawerProps) {
+  const { enabled } = useAccount();
   const hydrated = useHydrated();
   const closeRef = useRef<HTMLButtonElement>(null);
   const lastPath = useRef(pathname);
@@ -53,7 +56,7 @@ export function MobileDrawer({ open, onClose, pathname }: MobileDrawerProps) {
     <div
       id="mobile-drawer"
       aria-hidden={!open}
-      className={cn('fixed inset-0 z-50 lg:hidden', open ? 'pointer-events-auto' : 'pointer-events-none')}
+      className={cn('fixed inset-0 z-50', enabled ? 'xl:hidden' : 'lg:hidden', open ? 'pointer-events-auto' : 'pointer-events-none')}
     >
       <div
         className={cn('absolute inset-0 bg-black/70 transition-opacity', open ? 'opacity-100' : 'opacity-0')}
@@ -64,7 +67,7 @@ export function MobileDrawer({ open, onClose, pathname }: MobileDrawerProps) {
         aria-modal="true"
         aria-label="Navigation menu"
         className={cn(
-          'absolute right-0 top-0 flex h-full w-72 max-w-[85vw] flex-col border-l-2 border-border bg-surface shadow-2xl transition-transform duration-200',
+          'absolute right-0 top-0 flex h-full w-72 overflow-y-auto max-w-[85vw] flex-col border-l-2 border-border bg-surface shadow-2xl transition-transform duration-200',
           open ? 'translate-x-0' : 'translate-x-full',
         )}
       >
@@ -82,8 +85,9 @@ export function MobileDrawer({ open, onClose, pathname }: MobileDrawerProps) {
             ×
           </button>
         </div>
+        {open && enabled ? <div className="px-4 pt-4 sm:hidden" onClick={onClose}><AccountNavButton /></div> : null}
         <ul className="flex flex-col gap-1 p-3">
-          {NAV_LINKS.map((link) => {
+          {navLinks(enabled).map((link) => {
             const active = isActiveLink(pathname, link.href);
             return (
               <li key={link.href}>

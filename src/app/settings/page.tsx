@@ -14,7 +14,9 @@ export default function SettingsPage() {
       <Heading level={1} kicker="Preferences" size="lg">
         Settings
       </Heading>
-      <p className="max-w-2xl text-muted">Changes save instantly to this browser. Nothing is uploaded anywhere.</p>
+      <p className="max-w-2xl text-muted">
+        Changes save instantly to this browser. Only an account you choose to sign in with is stored on the server.
+      </p>
       <SettingsForm />
     </Shell>
   );

@@ -4,17 +4,18 @@
  * are unavailable, on the main thread through `local()` (client.ts). Heavy libraries stay behind dynamic
  * imports so each call only loads what it needs.
  */
-import type { BattleSession, Difficulty, OpponentAgent } from '@/lib/battle/types';
+import type { BattleSession, OpponentAgent } from '@/lib/battle/types';
 import type { AgentSpec, BattleHandle, EngineApi } from './types';
 
 /** Sessions kept alive at once; the oldest is dropped beyond this (pages dispose theirs on unmount). */
 export const MAX_ENGINE_BATTLES = 8;
 
-async function loadAgent(difficulty: Difficulty): Promise<OpponentAgent | undefined> {
+async function loadAgent({ difficulty, requireTrainerAI }: AgentSpec): Promise<OpponentAgent | undefined> {
   try {
     const { createOpponentAI } = await import('@/lib/ai');
     return createOpponentAI(difficulty);
   } catch (err) {
+    if (requireTrainerAI) throw err;
     console.warn('[engine] opponent AI unavailable, using the built-in agent', err);
     return undefined;
   }
@@ -42,7 +43,7 @@ export function createEngineApi(): EngineApi {
   };
 
   const agentOptions = async (agent: AgentSpec) => {
-    const ai = await loadAgent(agent.difficulty);
+    const ai = await loadAgent(agent);
     return ai ? { ai } : {};
   };
 

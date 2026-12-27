@@ -15,7 +15,8 @@ export default function StatsPage() {
         Statistics
       </Heading>
       <p className="max-w-2xl text-muted">
-        Everything is stored in this browser only. Daily streaks count consecutive UTC days with a Daily Challenge win.
+        Signed out, everything is stored in this browser only; signed in, this is your account&apos;s record. Daily streaks count
+        consecutive UTC days with a Daily Challenge win.
       </p>
       <StatsDashboard />
     </Shell>
