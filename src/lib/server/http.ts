@@ -31,17 +31,37 @@ export function checkWriteRequest(request: Request): Response | null {
     if (!originHost || originHost !== host) return apiError(403, 'bad-origin', 'Cross-site requests are not accepted.');
   }
   const type = request.headers.get('content-type') ?? '';
-  if (!type.toLowerCase().startsWith('application/json')) return apiError(415, 'bad-content-type', 'Send a JSON body.');
+  if (type.split(';', 1)[0].trim().toLowerCase() !== 'application/json') return apiError(415, 'bad-content-type', 'Send a JSON body.');
   return null;
 }
 
 export async function readJsonBody(request: Request): Promise<{ ok: true; body: unknown } | { ok: false; response: Response }> {
-  const text = await request.text();
-  if (text.length > MAX_BODY_BYTES) return { ok: false, response: apiError(413, 'too-large', 'The request body is too large.') };
+  // Bound the stream before decoding. Content-Length can be absent, and string.length counts UTF-16 units.
+  const tooLarge = () => ({ ok: false as const, response: apiError(413, 'too-large', 'The request body is too large.') });
+  if (Number(request.headers.get('content-length')) > MAX_BODY_BYTES) return tooLarge();
+  const reader = request.body?.getReader();
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let bytes = 0;
+  let text = '';
   try {
+    if (reader) {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        bytes += value.byteLength;
+        if (bytes > MAX_BODY_BYTES) {
+          await reader.cancel().catch(() => undefined);
+          return tooLarge();
+        }
+        text += decoder.decode(value, { stream: true });
+      }
+      text += decoder.decode();
+    }
     return { ok: true, body: JSON.parse(text) as unknown };
   } catch {
     return { ok: false, response: apiError(400, 'bad-json', 'The request body is not valid JSON.') };
+  } finally {
+    reader?.releaseLock();
   }
 }
 
