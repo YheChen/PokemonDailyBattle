@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import { Nunito, Press_Start_2P, VT323 } from 'next/font/google';
 import { Footer } from '@/components/layout/Footer';
 import { Nav } from '@/components/layout/Nav';
+import { OfflineIndicator, ServiceWorkerRegistration } from '@/components/pwa';
 import './globals.css';
 
 const display = Press_Start_2P({ weight: '400', subsets: ['latin'], variable: '--font-display', display: 'swap' });
@@ -26,7 +27,7 @@ export const metadata: Metadata = {
   },
   appleWebApp: {
     capable: true,
-    title: 'Champions',
+    title: 'Daily Battle',
     statusBarStyle: 'black-translucent',
   },
   openGraph: {
@@ -52,6 +53,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           {children}
         </main>
         <Footer />
+        <OfflineIndicator />
+        <ServiceWorkerRegistration />
       </body>
     </html>
   );

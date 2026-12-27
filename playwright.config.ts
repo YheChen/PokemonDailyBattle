@@ -31,6 +31,8 @@ export default defineConfig({
   reporter: CI ? [['github'], ['list'], ['html', { open: 'never' }]] : [['list'], ['html', { open: 'never' }]],
   use: {
     baseURL: BASE_URL,
+    // Keep the CDN and API stubs in fixtures.ts in control. The offline test opts back in.
+    serviceWorkers: 'block',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },

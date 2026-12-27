@@ -1,7 +1,8 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { PokemonSet } from '@pkmn/sim';
-import { generateTeam, settingsKey, toSets, type GeneratedTeam, type TeamGenSettings } from '@/lib/teams';
+import { getEngine } from '@/lib/engine/client';
+import { settingsKey, toSets, type GeneratedTeam, type TeamGenSettings } from '@/lib/teams';
 
 interface Loaded {
   /** Request key the data belongs to. */
@@ -27,8 +28,9 @@ const EMPTY_SETS: PokemonSet[] = [];
 const EMPTY_ROLES: string[] = [];
 
 /**
- * Generates a team for `settings` + `seed` on the client. Re-generates whenever the settings or the
- * seed change; `seed === null` disables generation (idle state).
+ * Generates a team for `settings` + `seed` in the engine worker (the generators and their data never
+ * load on the main thread). Re-generates whenever the settings or the seed change; `seed === null`
+ * disables generation (idle state).
  */
 export function useGeneratedTeam(settings: TeamGenSettings | null, seed: string | null): GeneratedTeamState {
   const [attempt, setAttempt] = useState(0);
@@ -38,7 +40,8 @@ export function useGeneratedTeam(settings: TeamGenSettings | null, seed: string 
   useEffect(() => {
     if (!key || !settings || !seed) return;
     let alive = true;
-    generateTeam(settings, seed)
+    getEngine()
+      .then((engine) => engine.generateTeam(settings, seed))
       .then((team) => {
         if (alive) setLoaded({ key, team, error: null });
       })
