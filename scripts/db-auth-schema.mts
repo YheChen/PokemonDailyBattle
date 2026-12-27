@@ -27,6 +27,7 @@ try {
   if (!toBeCreated.length && !toBeAdded.length && !toBeAddedIndexes.length) {
     console.error('Better Auth schema is up to date with db/migrations.');
   } else {
+    process.exitCode = 1;
     process.stdout.write(`${(await compileMigrations()).trim()}\n`);
   }
 } finally {

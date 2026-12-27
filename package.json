@@ -16,7 +16,8 @@
     "db:auth-schema": "tsx scripts/db-auth-schema.mts",
     "db:dev": "tsx scripts/dev-db.mts",
     "check": "npm run typecheck && npm run lint && npm run test && npm run validate:trainers",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "e2e:accounts": "playwright test --config=playwright.accounts.config.ts"
   },
   "dependencies": {
     "@pkmn/client": "^0.7.3",

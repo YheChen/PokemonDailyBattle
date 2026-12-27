@@ -1,7 +1,8 @@
 # Pokémon Daily Battle — Architecture
 
 A browser-based Pokémon battle game. Six random Pokémon from Gens 1–9 vs iconic trainers.
-Battles are resolved by the real Pokémon Showdown engine (`@pkmn/sim`) running in the browser.
+The browser runs Pokémon Showdown (`@pkmn/sim`). When accounts are enabled, the server replays official
+Daily submissions with the same engine and trainer AI before ranking them.
 
 This document is the contract every module is built against. Read it fully before writing code.
 
@@ -17,9 +18,12 @@ This document is the contract every module is built against. Read it fully befor
 | `@pkmn/view` + `@pkmn/client` | `LogFormatter` turns protocol lines into in-game battle text |
 | `@pkmn/img` | `Sprites.getPokemon(name, {gen: 'gen5ani', side})`, `Sprites.getAvatar(id)`, `Icons.getPokemon(name)` |
 | `@smogon/calc` | Damage calculation for the AI |
-| `vitest`, `tsx` | Tests (`npm test`) and scripts |
+| `better-auth`, `pg`, `@vercel/functions` | Optional OAuth sessions, Postgres access and Vercel connection management |
+| `@electric-sql/pglite`, `@electric-sql/pglite-socket` | Disposable Postgres databases for development and tests |
+| `vitest`, `@playwright/test`, `tsx` | Unit tests, browser tests and scripts |
 
-Scripts: `npm run dev`, `npm run build`, `npm run typecheck`, `npm run lint`, `npm test`, `npm run validate:trainers`, `npm run check` (all of them).
+`npm run check` covers type checking, lint, Vitest and trainer validation. CI also checks the Better Auth
+schema, builds the app, and runs both Playwright suites. See the [README](./README.md#scripts) for commands.
 
 ## Verified facts about the libraries (from probing — trust these)
 
@@ -84,8 +88,11 @@ src/
   app/                      Next.js routes (App Router). Pages are thin; game logic lives in src/lib.
     layout.tsx globals.css page.tsx (home)
     daily/ battle/ boss-rush/ custom/ trainers/ trainers/[id]/ pokedex/ pokedex/[id]/ stats/ settings/ about/
+    signin/ leaderboard/    dynamic pages for account access and verified results
+    api/                    auth, account, daily and local development login handlers
     sw.js/route.ts          the service worker script, prerendered at build time
   components/
+    account/  AccountProvider, onboarding, sign-in and account settings
     layout/   Nav, Shell, Footer
     ui/       Button, Card, Panel, TypeBadge, Modal, StatBar …
     battle/   BattleScreen and everything inside the battle viewport (DS-style UI)
@@ -98,8 +105,10 @@ src/
     battle/   types.ts (contract), legal.ts, session.ts, protocol.ts, snapshot.ts, persistence.ts
     ai/       types.ts (contract), index.ts (createOpponentAI), evaluate.ts, damage.ts
     teams/    types.ts (contract), pool.ts, generate.ts, fallbackSet.ts, spreads.ts
-    game/     modes: daily.ts, bossRush.ts, results.ts (turn a finished battle into stats)
-    storage/  types.ts (contract), stats.ts, settings.ts, battleSave.ts  (all localStorage, SSR-safe)
+    game/     mode logic and shared Daily setup (daily.ts, dailyBattle.ts)
+    account/  browser API client plus shared types, date and display name helpers
+    server/   authentication, Postgres, player stats, Daily verification and leaderboard queries
+    storage/  index.ts, types.ts, useStorage.ts, battleSave.ts (SSR-safe localStorage access)
     assets/   provider.ts (asset-provider abstraction; default = Showdown CDN)
     data/     dex.ts (shared Dex instance + helpers), typeColors.ts, pokeapi.ts (cached PokéAPI fetches)
     util/     seed.ts (string → PRNG seed hashing), misc helpers
@@ -108,16 +117,21 @@ src/
     pwa/      serviceWorker.ts (builds /sw.js at build time), sw-template.js (the service worker)
   data/
     trainers/ types.ts, index.ts, arenas.ts, <trainer-id>.ts (one file per trainer)
+db/migrations/              ordered SQL schema changes
 scripts/
+  db-migrate.mts            applies pending migrations to the configured database
+  db-auth-schema.mts        checks the migrated schema against Better Auth in PGlite
+  dev-db.mts                serves an in-memory Postgres on loopback
   validate-trainers.mts     checks every trainer set against the dex + learnsets
   turbopack/                build-time loaders used by next.config.ts
 tests/                      cross-module integration tests
+e2e/                        production browser suite and isolated accounts suite
 ```
 
-Everything under `src/lib` must be importable in Node (vitest) **and** the browser. Never touch `window`/`localStorage` at module
-top level; guard with `typeof window !== 'undefined'`. Heavy libraries (`@pkmn/sim`, `@pkmn/randoms`, `@pkmn/dex`) are
-loaded with dynamic `import()` inside functions so the landing page stays light. Use `import type` for their types.
-Pages reach the battle session, the AI and team generation only through the engine worker (`getEngine()`, below).
+Keep the battle, AI, team generation and shared Daily setup usable in both Node and the browser.
+The browser reaches the engine through `getEngine()`. The verifier calls the same modules directly in Node.
+Keep `src/lib/server` and the service worker build script out of client imports. Guard browser storage access
+for SSR. Load `@pkmn/sim`, `@pkmn/randoms` and `@pkmn/dex` with dynamic `import()` and use `import type` for their types.
 
 Path alias: `@/` → `src/`.
 
@@ -170,9 +184,7 @@ Snapshot (`snapshot.ts`) reads the sim objects directly: `side.pokemon` (request
 
 ## Battle engine worker: `src/lib/engine`
 
-Team generation and every battle call from the UI run in a dedicated worker, so the sim, the AI and the data they load
-never block the main thread. `src/lib/battle`, `src/lib/ai` and `src/lib/teams` are unchanged by this and still run
-in Node (tests, scripts); the worker only hosts them.
+The UI delegates team generation and battle calls to a dedicated worker when available.
 
 * `types.ts` is the contract. `EngineApi`: `ping`, `generateTeam`, `createBattle`, `restoreBattle`, `startBattle`,
   `submitChoice`, `forfeitBattle`, `serializeBattle`, `disposeBattle`. Battles live in the engine and are addressed by
@@ -192,6 +204,8 @@ in Node (tests, scripts); the worker only hosts them.
   starts a fresh worker.
 * `battle.ts`: `EngineBattle` is the page-side handle `useBattleController` drives. The controller saves after every
   accepted submit (and after a forfeit), resumes only a save that `matchesSavedBattle`, and finishes a battle exactly once.
+  It keeps the latest serialized input log in memory, starting with `battle.initialSave` even on a restored
+  result screen. This lets `onFinish(result, meta)` read `meta.inputLog` after the local save has been cleared.
 
 ## AI contract: `src/lib/ai/types.ts`
 
@@ -218,7 +232,7 @@ Scoring guidelines:
 
 ## Team generation contract: `src/lib/teams/types.ts`
 
-`generateTeam(settings, seed): Promise<PokemonSet[]>` — deterministic for the same `settings` + `seed` string (use
+`generateTeam(settings, seed): Promise<GeneratedTeam>` — deterministic for the same `settings` + `seed` string (use
 `seedFromString` in `src/lib/util/seed.ts` and the sim `PRNG` for all randomness; never `Math.random`).
 
 Pool rules:
@@ -242,7 +256,8 @@ Pool rules:
   Timid or Modest; mixed → 252 Atk/SpA split with Naive/Rash etc.; defensive/support → 252 HP + 252 Def or SpD (Bold/Impish/Calm/Careful)
   based on which defensive stat is lower and whether the set has recovery. Trick Room sets keep Speed at 0 IVs/Brave/Quiet.
 * Species Clause: never two of the same base species. Never two of the same item is **not** required.
-* Return `PokemonSet[]` (from `@pkmn/sim`): `{name, species, item, ability, moves (ids or names), nature, gender?, evs, ivs, level, shiny?, teraType?}`.
+* `toSets(team)` extracts the `PokemonSet[]` for the simulator. Both the browser and the server use
+  `buildDailySetup` to put the selected lead first.
 
 ## Trainer data contract: `src/data/trainers/types.ts`
 
@@ -263,10 +278,41 @@ dex sprite → Poké Ball placeholder) via `onError` so a missing asset never br
 
 ## Storage: `src/lib/storage`
 
-localStorage keys: `pc:stats` (PlayerStats), `pc:settings` (UserSettings), `pc:daily:<YYYY-MM-DD>` (DailyRecord),
-`pc:battle:<saveKey>` (one SavedBattle per mode key — `free`, `daily-<date>`, `bossrush`, `custom` — for refresh-resume; a battle is
-only resumed when its saveKey, seed and opponent match the setup being started), `pc:bossrush` (BossRushRun). All accessors are SSR-safe and
-tolerate corrupt JSON (fall back to defaults). See `src/lib/storage/types.ts`.
+| Browser key | Contents |
+| --- | --- |
+| `pc:settings`, `pc:bossrush` | Device settings and the current Boss Rush run |
+| `pc:stats`, `pc:daily:<date>` | Signed-out stats and Daily records |
+| `pc:battle:<saveKey>` | A resumable battle matched by key, seed and opponent. Official Dailies use `daily-<date>-<userId>` and local ones use `daily-<date>`. |
+| `pc:account` | Last account ID for rendering cached data while the server checks the session |
+| `pc:acct:<userId>:stats`, `pc:acct:<userId>:daily:<date>` | Local copies of account totals, recent history and official results |
+| `pc:acct:<userId>:outbox` | Pending Free Battle, Boss Rush and Custom events |
+| `pc:acct:<userId>:pending-daily:<date>` | A finished official run awaiting server verification |
+
+## Optional accounts and official Daily verification
+
+The [deployment settings](./README.md#deploy) determine whether sign-in is available. Better Auth manages
+sessions in Postgres. `GET /api/account` skips the session lookup when the cookie is absent. Account scope
+in the browser selects a local copy of the data. The server identifies the player from the session.
+
+On first sign-in, the player chooses a public trainer name and can import local totals, trainer wins,
+Boss Rush best and recent history once. `AccountProvider` syncs personal results through `/api/account/events`.
+The unique `(user_id, event_id)` history key prevents double counting on retry. Imported records and
+browser-reported events contribute only to personal statistics.
+
+1. `POST /api/daily/start` registers today's UTC date and the lead before the battle. The primary key on
+   `daily_attempt (user_id, date)` makes a repeat start return the existing attempt with its original lead.
+2. `POST /api/daily/submit` accepts the date, lead, up to 1,500 player choices, a forfeit flag and an optional
+   result claim. The client extracts only `>p1` choices from the worker log. The server regenerates both
+   teams and the battle seed, then computes every opponent choice with the trainer AI.
+3. An invalid replay closes the attempt as `rejected`. A verified result changes an open attempt to `won`
+   or `lost` and updates totals and history in one transaction. The server accepts submissions until 02:00 UTC
+   the following day. Older open attempts become `abandoned` when the server next checks for expired runs.
+4. The Daily board ranks wins before losses, placing forfeits last. Within each group, fewer turns and then
+   more surviving Pokémon rank higher. Ties share a rank. Only consecutive UTC dates with verified wins
+   build leaderboard streaks.
+
+The public seed makes replay reproducible. Verification establishes that the submitted choices produce
+the result, but cannot establish how many strategies a player explored locally.
 
 ## Offline and install: `src/lib/pwa`
 
@@ -277,12 +323,15 @@ to save and a version hash to `sw-template.js` (`SW_CONFIG`). `ServiceWorkerRegi
 production once the page has loaded and the browser is idle; development serves a worker that unregisters itself.
 `next.config.ts` sends `/sw.js` with `Cache-Control: no-cache, no-store, must-revalidate`.
 
-* **Install** precaches everything in `SW_CONFIG` (about 2.3 MB gzip). Hashed files already held by the previous
+* **Install** precaches the build assets and static pages listed in `SW_CONFIG`. Hashed files already held by the previous
   deploy's precache are copied instead of downloaded. Then it activates at once, deletes older precaches and claims open
   pages.
 * **Pages** (`STATIC_PAGES` in `serviceWorker.ts` plus every `/trainers/<id>`): network first; the fresh copy replaces
   the saved one. Offline, the saved copy is served (the query string is ignored, so `/battle?trainer=red` uses `/battle`).
   Pages that are not saved show a small offline notice. A test fails if a new static page is not listed.
+* **Accounts** require the network. The service worker bypasses `/api/**`, including OAuth callbacks, and
+  excludes `/signin` and `/leaderboard` from saved pages. The account provider retries pending results for
+  the same account when it reconnects.
 * **`/_next/static/*`**: cache first. Worker scripts are served as a new `Response` so the worker keeps the requested
   URL with its `#params=…` fragment (a cached response carries the stored URL, and the worker would fail to start).
 * **RSC requests** go to the network. Offline they fail and the Next router falls back to a full navigation, which the
@@ -299,9 +348,9 @@ To test offline behaviour, run a production build (`npm run build && npm start`)
 ## Game modes (`src/lib/game`)
 
 * **Daily** — `dateKey = YYYY-MM-DD` in UTC. `teamSeed = 'daily-team-' + dateKey`, `battleSeed = 'daily-battle-' + dateKey`.
-  Trainer of the day: `DAILY_ROTATION[daysSinceEpoch(dateKey) % DAILY_ROTATION.length]` (rotation = all trainers ordered as
-  in `TRAINERS`). Default generation settings. One official attempt per day: the record is created when the battle starts
-  (status `in-progress`) and finalized on finish; refreshing resumes the saved battle. Result card shows W/L, Pokémon remaining,
+  `getDailyInfo` selects the trainer at `(daysSinceEpoch(dateKey) * 7 + 3)` modulo the roster length.
+  The signed-out attempt stays local. Signed-in attempts follow the verification flow above.
+  Result cards show W/L, Pokémon remaining,
   turns, current streak, total wins, win %, and a share text block (emoji grid of the six Pokémon: 🟢 alive / 🔴 fainted).
 * **Free Battle** — pick trainer → generate team (reroll allowed, settings allowed) → pick lead → battle. Fresh team each battle.
 * **Boss Rush** — trainers in ascending difficulty (ties by name). Option "keep my team" (HP/PP restored between fights by
@@ -311,7 +360,8 @@ To test offline behaviour, run a production build (`npm run build && npm start`)
 
 ## Battle UI (`src/components/battle`)
 
-`<BattleScreen setup={BattleSetup} onFinish={(result) => …} />` (types in `src/lib/battle/types.ts`). Owns the battle (an
+`<BattleScreen setup={BattleSetup} onFinish={(result, meta) => …} />` (types in `src/lib/battle/types.ts` and
+`src/components/battle/useBattleController.ts`). Owns the battle (an
 `EngineBattle` in the engine worker, driven by `useBattleController`), the animation queue, the DS-style layout and all menus. Phases: `loading` → `intro` (trainer portrait + "Champion Cynthia
 challenges you!" + both lead send-outs) → `playing` (events animate, then the action menu appears for the current request)
 → `ended` (result overlay with trainer dialogue and buttons). Animations are purely presentational: the authoritative state
