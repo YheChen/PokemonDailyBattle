@@ -12,6 +12,7 @@ import type { BattleResult } from '@/lib/battle/types';
 import { addDaysKey } from '@/lib/account/dates';
 import { inputLogForfeited, playerChoicesFromInputLog } from '@/lib/game/dailyBattle';
 import {
+  STORAGE_KEYS,
   accountDailyKey,
   accountStatsKey,
   applyBattleResult,
@@ -58,7 +59,7 @@ export interface AccountContextValue {
   /** Sends a finished official Daily for verification (kept and retried if the network fails). */
   submitDaily(run: { date: string; lead: number; inputLog: string[]; result: BattleResult }): Promise<SubmitOfficialOutcome>;
   rename(displayName: string): Promise<string | null>;
-  signOut(): Promise<void>;
+  signOut(): Promise<string | null>;
 }
 
 const DISABLED: AccountContextValue = {
@@ -72,7 +73,7 @@ const DISABLED: AccountContextValue = {
   startDaily: async () => ({ ok: false, error: 'Accounts are not available.' }),
   submitDaily: async () => ({ kind: 'pending', message: 'Accounts are not available.' }),
   rename: async () => 'Accounts are not available.',
-  signOut: async () => {},
+  signOut: async () => null,
 };
 
 const AccountContext = createContext<AccountContextValue>(DISABLED);
@@ -125,7 +126,10 @@ export function AccountProvider({
   const [status, setStatus] = useState<AccountStatus>(enabled ? 'loading' : 'disabled');
   const [userId, setUserId] = useState<string | null>(null);
   const [state, setState] = useState<AccountState | null>(null);
-  const flushing = useRef(false);
+  const flushing = useRef(new Set<string>());
+  const submitting = useRef(new Set<string>());
+  // Discard account reads that predate sign-out, a newer read or a successful write.
+  const revision = useRef(0);
 
   const writeStats = useCallback((uid: string, stats: PlayerStats) => {
     writeJSON(accountStatsKey(uid), withOutbox(stats, uid));
@@ -134,16 +138,17 @@ export function AccountProvider({
   /** Writes the server state into the account mirror. */
   const applyState = useCallback(
     (uid: string, next: AccountState) => {
+      if (uid !== getStorageScope()) return;
+      revision.current++;
       writeStats(uid, next.stats);
-      const pending = getPendingDaily(uid);
       const seen = new Set<string>();
       for (const d of next.dailies) {
         seen.add(d.date);
-        if (pending?.date === d.date && d.status === 'in_progress') continue;
+        if (d.status === 'in_progress' && getPendingDaily(uid, d.date)) continue;
         writeJSON(accountDailyKey(uid, d.date), officialRecord(d, d.date === next.today ? next.standing : null));
       }
       for (const date of [next.today, addDaysKey(next.today, -1), addDaysKey(next.today, -2)]) {
-        if (!seen.has(date) && pending?.date !== date) removeKey(accountDailyKey(uid, date));
+        if (!seen.has(date) && !getPendingDaily(uid, date)) removeKey(accountDailyKey(uid, date));
       }
       setState(next);
     },
@@ -152,15 +157,17 @@ export function AccountProvider({
 
   const flushOutbox = useCallback(
     async (uid: string) => {
-      if (flushing.current) return;
-      flushing.current = true;
+      if (flushing.current.has(uid)) return;
+      flushing.current.add(uid);
       try {
-        for (let round = 0; round < 10; round++) {
+        for (let round = 0; round < 10 && uid === getStorageScope(); round++) {
           const batch = getAccountOutbox(uid).slice(0, 50);
           if (!batch.length) break;
-          const res = await accountApi.events(batch);
+          const res = await accountApi.events(batch, uid);
           if (res.ok) {
             removeFromAccountOutbox(uid, batch.map((e) => e.id));
+            if (uid !== getStorageScope()) break;
+            revision.current++;
             writeStats(uid, res.data.stats);
             setState((s) => (s ? { ...s, stats: res.data.stats } : s));
           } else if (res.status === 400) {
@@ -171,7 +178,7 @@ export function AccountProvider({
           }
         }
       } finally {
-        flushing.current = false;
+        flushing.current.delete(uid);
       }
     },
     [writeStats],
@@ -179,19 +186,32 @@ export function AccountProvider({
 
   const sendPending = useCallback(
     async (uid: string, run: PendingDailyRun): Promise<SubmitOfficialOutcome> => {
-      const res = await accountApi.submitDaily(runBody(run));
+      const key = accountDailyKey(uid, run.date);
+      if (submitting.current.has(key)) return { kind: 'pending', message: 'Verification already in progress.' };
+      submitting.current.add(key);
+      const res = await accountApi.submitDaily(runBody(run), uid).finally(() => submitting.current.delete(key));
+      if (uid !== getStorageScope() || (!res.ok && res.error.code === 'account-changed')) {
+        return { kind: 'pending', message: 'Sign back into the original account to verify this result.' };
+      }
       if (res.ok) {
-        clearPendingDaily(uid);
+        clearPendingDaily(uid, run.date);
+        revision.current++;
         const { attempt, stats, standing } = res.data;
         writeStats(uid, stats);
         writeJSON(accountDailyKey(uid, attempt.date), officialRecord(attempt, standing));
-        setState((s) => (s ? { ...s, stats, standing, dailies: [attempt, ...s.dailies.filter((d) => d.date !== attempt.date)] } : s));
+        setState((s) => s && ({
+          ...s,
+          stats,
+          standing: s.today === attempt.date ? standing : s.standing,
+          dailies: [attempt, ...s.dailies.filter((d) => d.date !== attempt.date)],
+        }));
         return { kind: 'verified', attempt, standing };
       }
       if (res.status === 0 || res.status >= 500 || res.status === 401) {
         return { kind: 'pending', message: 'Your result is saved in this browser and will be verified when the server can be reached.' };
       }
-      clearPendingDaily(uid);
+      clearPendingDaily(uid, run.date);
+      revision.current++;
       const attempt = res.error.attempt ?? null;
       if (attempt) writeJSON(accountDailyKey(uid, attempt.date), officialRecord(attempt, null));
       else removeKey(accountDailyKey(uid, run.date));
@@ -204,7 +224,9 @@ export function AccountProvider({
   const applyResponse = useCallback(
     async (res: Awaited<ReturnType<typeof accountApi.get>>) => {
       if (!res.ok) {
-        setStatus(getStorageScope() ? 'unreachable' : 'signed-out');
+        const remembered = getStorageScope();
+        setUserId(remembered);
+        setStatus(remembered || res.status >= 500 ? 'unreachable' : 'signed-out');
         return;
       }
       const { user, state: next } = res.data;
@@ -220,18 +242,24 @@ export function AccountProvider({
       applyState(user.id, next);
       setStatus('signed-in');
       await flushOutbox(user.id);
-      const pending = getPendingDaily(user.id);
-      if (pending) {
-        const attempt = next.dailies.find((d) => d.date === pending.date);
-        if (attempt?.status === 'in_progress') await sendPending(user.id, pending);
-        else clearPendingDaily(user.id);
+      // A response may predate a newly started game. Only a known closed
+      // attempt invalidates its pending result, never a missing row.
+      for (const attempt of next.dailies) {
+        if (user.id !== getStorageScope()) return;
+        const pending = getPendingDaily(user.id, attempt.date);
+        if (!pending) continue;
+        if (attempt.status === 'in_progress') await sendPending(user.id, pending);
+        else clearPendingDaily(user.id, pending.date);
       }
     },
     [applyState, flushOutbox, sendPending],
   );
 
-  const refresh = useCallback(async () => {
-    if (enabled) await applyResponse(await accountApi.get());
+  const refresh = useCallback(async (signal?: AbortSignal) => {
+    if (!enabled) return;
+    const request = ++revision.current;
+    const response = await accountApi.get();
+    if (!signal?.aborted && request === revision.current) await applyResponse(response);
   }, [enabled, applyResponse]);
 
   useEffect(() => {
@@ -239,18 +267,20 @@ export function AccountProvider({
       setStorageScope(null);
       return;
     }
-    let live = true;
-    const load = () =>
-      void accountApi.get().then((res) => {
-        if (live) void applyResponse(res);
-      });
+    const controller = new AbortController();
+    const load = () => void refresh(controller.signal);
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === STORAGE_KEYS.account || event.key === null) load();
+    };
     load();
     window.addEventListener('online', load);
+    window.addEventListener('storage', onStorage);
     return () => {
-      live = false;
+      controller.abort();
       window.removeEventListener('online', load);
+      window.removeEventListener('storage', onStorage);
     };
-  }, [enabled, applyResponse]);
+  }, [enabled, refresh]);
 
   useEffect(() => {
     if (!userId) return;
@@ -268,8 +298,10 @@ export function AccountProvider({
   const startDaily = useCallback(
     async (date: string, lead: number): Promise<StartOfficialOutcome> => {
       if (!userId) return { ok: false, error: 'Sign in to play the official Daily.' };
-      const res = await accountApi.startDaily(date, lead);
+      const res = await accountApi.startDaily(date, lead, userId);
+      if (userId !== getStorageScope()) return { ok: false, error: 'The signed-in account changed.' };
       if (!res.ok) return { ok: false, error: res.error.error };
+      revision.current++;
       const { attempt } = res.data;
       writeJSON(accountDailyKey(userId, date), officialRecord(attempt, null));
       setState((s) => (s ? { ...s, dailies: [attempt, ...s.dailies.filter((d) => d.date !== date)] } : s));
@@ -309,7 +341,7 @@ export function AccountProvider({
   const rename = useCallback(
     async (displayName: string) => {
       if (!userId) return 'Sign in first.';
-      const res = await accountApi.rename(displayName);
+      const res = await accountApi.rename(displayName, userId);
       if (!res.ok) return res.error.error;
       applyState(userId, res.data.state);
       return null;
@@ -318,11 +350,14 @@ export function AccountProvider({
   );
 
   const signOut = useCallback(async () => {
-    await signOutOfAccount();
+    const error = await signOutOfAccount();
+    if (error) return error;
+    revision.current++;
     setStorageScope(null);
     setUserId(null);
     setState(null);
     setStatus('signed-out');
+    return null;
   }, []);
 
   const value = useMemo<AccountContextValue>(
@@ -335,6 +370,8 @@ export function AccountProvider({
       {children}
       {userId && state && !state.profile.onboarded ? (
         <OnboardingDialog
+          key={userId}
+          userId={userId}
           suggestedName={state.profile.displayName}
           onDone={(next) => applyState(userId, next)}
         />

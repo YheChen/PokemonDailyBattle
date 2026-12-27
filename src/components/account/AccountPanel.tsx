@@ -1,6 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { DISPLAY_NAME_MAX } from '@/lib/account/displayName';
+import { SignOutButton } from './SignOutButton';
 import { Button } from '@/components/ui/Button';
 import { Panel } from '@/components/ui/Panel';
 import { useAccount } from './AccountProvider';
@@ -14,9 +15,11 @@ export function AccountPanel() {
     <Panel title="Account">
       <div id="account" className="scroll-mt-24">
         {account.status === 'signed-in' && account.state ? (
-          <SignedIn key={account.state.profile.displayName} />
+          <SignedIn key={`${account.userId}:${account.state.profile.displayName}`} />
         ) : account.status === 'loading' ? (
           <p className="text-sm text-muted">Checking your sign-in…</p>
+        ) : account.status === 'unreachable' ? (
+          <p className="text-sm text-muted">Unable to check your sign-in. Reconnect to manage your account.</p>
         ) : (
           <div className="space-y-3 text-sm">
             <p>
@@ -85,9 +88,7 @@ function SignedIn() {
         Signed in: your statistics and official Daily results are stored with your account. This browser&apos;s
         signed-out record is kept separately and comes back when you sign out.
       </p>
-      <Button variant="ghost" size="sm" onClick={() => void account.signOut()}>
-        Sign out
-      </Button>
+      <SignOutButton />
     </div>
   );
 }

@@ -56,6 +56,12 @@ export async function requireAccount(request: Request): Promise<AccountContext |
   if (!db) return apiError(503, 'accounts-disabled', 'Accounts are not configured on this server.');
   const user = await getSessionUser(request.headers);
   if (!user) return apiError(401, 'signed-out', 'Sign in to do this.');
+  // A different tab may have changed the session since this tab queued a result.
+  // The cookie authenticates the request. The client can only narrow its scope.
+  const expected = request.headers.get('X-Expected-User-Id');
+  if (expected !== null && expected !== user.id) {
+    return apiError(409, 'account-changed', 'The signed-in account changed. Reload before trying again.');
+  }
   return { db, userId: user.id };
 }
 

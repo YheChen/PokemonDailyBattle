@@ -157,11 +157,8 @@ export async function getSessionUser(headers: Headers): Promise<SessionUser | nu
   if (!hasSessionCookie(headers)) return null;
   const auth = await getAuth();
   if (!auth) return null;
-  try {
-    const session = await auth.api.getSession({ headers });
-    return session?.user?.id ? { id: session.user.id } : null;
-  } catch (err) {
-    console.error('[auth] session lookup failed', err);
-    return null;
-  }
+  // A lookup failure must reach the route's error handler. Returning null would
+  // tell a signed-in browser to switch its saves to the signed-out scope.
+  const session = await auth.api.getSession({ headers });
+  return session?.user?.id ? { id: session.user.id } : null;
 }

@@ -248,16 +248,22 @@ export interface PendingDailyRun {
   result: BattleResult;
 }
 
-export function getPendingDaily(userId: string): PendingDailyRun | null {
-  return readJSON<PendingDailyRun | null>(pendingDailyKey(userId), null);
+/** Yesterday can still be awaiting verification when today's battle ends. */
+export function getPendingDaily(userId: string, date: string): PendingDailyRun | null {
+  const key = pendingDailyKey(userId);
+  // Also read the original single-slot format until that run has been sent.
+  const run = readJSON<PendingDailyRun | null>(`${key}:${date}`, null) ?? readJSON<PendingDailyRun | null>(key, null);
+  return run?.date === date ? run : null;
 }
 
 export function savePendingDaily(userId: string, run: PendingDailyRun): void {
-  writeJSON(pendingDailyKey(userId), run);
+  writeJSON(`${pendingDailyKey(userId)}:${run.date}`, run);
 }
 
-export function clearPendingDaily(userId: string): void {
-  removeKey(pendingDailyKey(userId));
+export function clearPendingDaily(userId: string, date: string): void {
+  const key = pendingDailyKey(userId);
+  removeKey(`${key}:${date}`);
+  if (readJSON<PendingDailyRun | null>(key, null)?.date === date) removeKey(key);
 }
 
 /* ---- results waiting for the account ---- */

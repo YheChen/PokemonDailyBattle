@@ -1,6 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { devSignIn, signInWith } from '@/lib/account/client';
+import { SignOutButton } from './SignOutButton';
 import { Button } from '@/components/ui/Button';
 import { Panel } from '@/components/ui/Panel';
 import { useAccount, type ProviderInfo } from './AccountProvider';
@@ -22,9 +23,7 @@ export function SignInOptions({ providers, devLogin, next, error }: { providers:
           <Button href={next} variant="primary" size="sm">
             Continue
           </Button>
-          <Button variant="ghost" size="sm" onClick={() => void account.signOut()}>
-            Sign out
-          </Button>
+          <SignOutButton />
         </div>
       </Panel>
     );

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { accountsConfigured, allowedHosts, devLoginEnabled, enabledProviders, getSessionUser, hasSessionCookie } from './auth';
+import { accountsConfigured, allowedHosts, devLoginEnabled, enabledProviders, getAuth, getSessionUser, hasSessionCookie } from './auth';
 
 const BASE = {
   DATABASE_URL: 'postgresql://nobody@127.0.0.1:1/none',
@@ -70,6 +70,15 @@ describe('session lookup', () => {
     expect(hasSessionCookie(new Headers({ cookie: 'x=1; __Secure-better-auth.session_token=a.b' }))).toBe(true);
     expect(hasSessionCookie(new Headers({ cookie: 'better-auth.session_data=abc; pc=1' }))).toBe(false);
     expect(hasSessionCookie(new Headers())).toBe(false);
+  });
+
+  it('propagates an unavailable session store instead of reporting a sign-out', async () => {
+    for (const [key, value] of Object.entries(BASE)) vi.stubEnv(key, value);
+    const auth = await getAuth();
+    if (!auth) throw new Error('Expected configured auth');
+    vi.spyOn(auth.api, 'getSession').mockRejectedValueOnce(new Error('Session store unavailable'));
+    const headers = new Headers({ cookie: 'better-auth.session_token=a.b' });
+    await expect(getSessionUser(headers)).rejects.toThrow('Session store unavailable');
   });
 
   it('answers signed-out visitors without reaching the database', async () => {

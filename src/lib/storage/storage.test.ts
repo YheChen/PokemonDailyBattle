@@ -4,6 +4,10 @@ import {
   BATTLE_KEY_PREFIX,
   STORAGE_KEYS,
   clearAllData,
+  clearPendingDaily,
+  getPendingDaily,
+  savePendingDaily,
+  type PendingDailyRun,
   clearSavedBattle,
   daysBetween,
   effectiveDailyStreak,
@@ -60,6 +64,41 @@ describe('storage', () => {
   });
   afterEach(() => {
     delete g.window;
+  });
+
+  describe('pending official results', () => {
+    const run: PendingDailyRun = {
+      date: '2026-10-23',
+      lead: 2,
+      choices: ['move 1'],
+      forfeited: false,
+      claim: { won: true },
+      result: {
+        mode: 'daily', won: true, forfeited: false, turns: 12, playerRemaining: 1, opponentRemaining: 0,
+        playerTeamStatus: [], opponentTeamStatus: [], finishedAt: '2026-10-23T23:59:00Z',
+      },
+    };
+
+    it('isolates retries across UTC midnight and across accounts', () => {
+      const today = { ...run, date: '2026-10-24' };
+      savePendingDaily('a', run);
+      savePendingDaily('a', today);
+      savePendingDaily('b', run);
+      expect(getPendingDaily('a', run.date)).toEqual(run);
+      clearPendingDaily('a', run.date);
+      expect(getPendingDaily('a', run.date)).toBeNull();
+      expect(getPendingDaily('b', run.date)).toEqual(run);
+      expect(getPendingDaily('a', today.date)).toEqual(today);
+    });
+
+    it('keeps a single-slot result until its own date is confirmed', () => {
+      window.localStorage.setItem('pc:acct:a:pending-daily', JSON.stringify(run));
+      clearPendingDaily('a', '2026-10-24');
+      expect(getPendingDaily('a', run.date)).toEqual(run);
+      expect(getPendingDaily('a', '2026-10-24')).toBeNull();
+      clearPendingDaily('a', run.date);
+      expect(getPendingDaily('a', run.date)).toBeNull();
+    });
   });
 
   describe('per-key battle saves', () => {

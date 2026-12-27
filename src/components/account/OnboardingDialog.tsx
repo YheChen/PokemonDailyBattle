@@ -15,7 +15,7 @@ export const INPUT_CLASS =
  * First sign-in: pick the public trainer name and choose whether this browser's signed-out record joins the
  * account. Closing it just postpones the question to the next visit.
  */
-export function OnboardingDialog({ suggestedName, onDone }: { suggestedName: string; onDone: (state: AccountState) => void }) {
+export function OnboardingDialog({ userId, suggestedName, onDone }: { userId: string; suggestedName: string; onDone: (state: AccountState) => void }) {
   const settings = useSettings();
   const local = useMemo(() => getLocalStats(), []);
   const hasLocal = local.totalBattles > 0 || local.bestBossRush > 0;
@@ -34,7 +34,7 @@ export function OnboardingDialog({ suggestedName, onDone }: { suggestedName: str
     }
     setBusy(true);
     setError(null);
-    const res = await accountApi.onboard(check.name, importLocal && hasLocal ? { stats: local } : null);
+    const res = await accountApi.onboard(check.name, importLocal && hasLocal ? { stats: local } : null, userId);
     setBusy(false);
     if (res.ok) onDone(res.data.state);
     else setError(res.error.error);
