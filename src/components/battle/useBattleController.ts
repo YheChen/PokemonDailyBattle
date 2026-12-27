@@ -90,7 +90,7 @@ async function boot(setup: BattleSetup): Promise<Booted> {
     if (saved) {
       if (matchesSavedBattle(saved, setup)) {
         try {
-          const battle = await EngineBattle.restore(saved.serialized, difficulty);
+          const battle = await EngineBattle.restore(saved.serialized, difficulty, setup.mode === 'daily');
           const forfeited = saved.serialized.inputLog.some((l) => l.startsWith('>forcewin p2'));
           return { battle, resumed: true, forfeited };
         } catch (err) {
@@ -106,7 +106,7 @@ async function boot(setup: BattleSetup): Promise<Booted> {
       }
     }
   }
-  const battle = await EngineBattle.create(setup.config, difficulty);
+  const battle = await EngineBattle.create(setup.config, difficulty, setup.mode === 'daily');
   return { battle, resumed: false, forfeited: false };
 }
 

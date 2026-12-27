@@ -11,7 +11,7 @@ import { cn } from '@/components/ui/cn';
 import { addDaysKey } from '@/lib/account/dates';
 import { getDailyInfo } from '@/lib/game/daily';
 import { isDateKey } from '@/lib/game/dailyBattle';
-import { getSessionUser } from '@/lib/server/auth';
+import { accountsConfigured, getSessionUser } from '@/lib/server/auth';
 import { getDb } from '@/lib/server/db';
 import { getDailyBoard, getStreakBoard, type DailyBoard, type StreakRow } from '@/lib/server/leaderboard';
 import { utcDateKey } from '@/lib/util/seed';
@@ -29,9 +29,10 @@ const EARLIEST = '2026-01-01';
 type Loaded = { ok: true; board: DailyBoard; streaks: StreakRow[] } | { ok: false; reason: 'disabled' | 'error' };
 
 async function load(date: string, today: string): Promise<Loaded> {
-  const db = await getDb();
-  if (!db) return { ok: false, reason: 'disabled' };
+  if (!accountsConfigured()) return { ok: false, reason: 'disabled' };
   try {
+    const db = await getDb();
+    if (!db) return { ok: false, reason: 'disabled' };
     const viewer = await getSessionUser(await headers());
     const [board, streaks] = await Promise.all([getDailyBoard(db, date, viewer?.id ?? null), getStreakBoard(db, today, viewer?.id ?? null)]);
     return { ok: true, board, streaks };
@@ -41,7 +42,7 @@ async function load(date: string, today: string): Promise<Loaded> {
   }
 }
 
-export default async function LeaderboardPage({ searchParams }: { searchParams: Promise<{ date?: string }> }) {
+export default async function LeaderboardPage({ searchParams }: { searchParams: Promise<{ date?: string | string[] }> }) {
   const { date: requested } = await searchParams;
   const today = utcDateKey();
   const date = isDateKey(requested) && requested <= today && requested >= EARLIEST ? requested : today;

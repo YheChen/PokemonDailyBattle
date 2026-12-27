@@ -16,6 +16,10 @@ export const NAV_LINKS: NavLink[] = [
   { href: '/settings', label: 'Settings' },
 ];
 
+export function navLinks(accountsEnabled: boolean) {
+  return accountsEnabled ? NAV_LINKS : NAV_LINKS.filter((link) => link.href !== '/leaderboard');
+}
+
 /** True when `pathname` is the link itself or a sub-route of it (Home only matches exactly). */
 export function isActiveLink(pathname: string, href: string): boolean {
   if (href === '/') return pathname === '/';

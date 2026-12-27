@@ -2,7 +2,7 @@
  * Official Daily attempts: one per account per UTC date (the table's primary key), registered when the battle
  * starts and finalized exactly once by a verified (or rejected) submission.
  */
-import { addDaysKey } from '@/lib/account/dates';
+import { addDaysKey, oldestOpenDate } from '@/lib/account/dates';
 import type { DailyStanding, OfficialDaily } from '@/lib/account/types';
 import { getDailyInfo } from '@/lib/game/daily';
 import { utcDateKey } from '@/lib/util/seed';
@@ -12,18 +12,11 @@ import { ATTEMPT_COLUMNS, toAttempt, toInt } from '../rows';
 import type { StartBody, SubmitBody } from './submission';
 import { replayDailyRun, type DailyClaim, type DailyRun, type RejectReason, type RunVerdict } from './verify';
 
-/** An attempt started on date D can be submitted until this many hours into D + 1 (a battle across midnight). */
-export const SUBMIT_GRACE_HOURS = 2;
 /** Submissions per attempt (transport retries); every semantic failure is final on the first try anyway. */
 export const MAX_SUBMISSIONS = 5;
 
+export { oldestOpenDate, SUBMIT_GRACE_HOURS } from '@/lib/account/dates';
 export const addDays = addDaysKey;
-
-/** The oldest date whose in-progress attempt may still be submitted at `now`. */
-export function oldestOpenDate(now: Date): string {
-  const today = utcDateKey(now);
-  return now.getUTCHours() < SUBMIT_GRACE_HOURS ? addDays(today, -1) : today;
-}
 
 /** Marks attempts that can no longer be submitted as abandoned (they count as a missed day). */
 export async function expireStaleAttempts(db: Queryable, now: Date): Promise<number> {

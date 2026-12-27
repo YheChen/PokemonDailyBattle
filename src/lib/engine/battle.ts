@@ -16,15 +16,15 @@ export class EngineBattle {
   ) {}
 
   /** Creates a fresh battle; call `start()` once to play the send-outs. */
-  static async create(config: BattleConfig, difficulty: Difficulty): Promise<EngineBattle> {
+  static async create(config: BattleConfig, difficulty: Difficulty, requireTrainerAI = false): Promise<EngineBattle> {
     const engine = await getEngine();
-    return new EngineBattle(engine, await engine.createBattle(config, { difficulty }));
+    return new EngineBattle(engine, await engine.createBattle(config, { difficulty, requireTrainerAI }));
   }
 
   /** Rebuilds a saved battle (already started). Rejects with `replay-diverged` when the log cannot be replayed. */
-  static async restore(saved: SerializedBattle, difficulty: Difficulty): Promise<EngineBattle> {
+  static async restore(saved: SerializedBattle, difficulty: Difficulty, requireTrainerAI = false): Promise<EngineBattle> {
     const engine = await getEngine();
-    return new EngineBattle(engine, await engine.restoreBattle(saved, { difficulty }));
+    return new EngineBattle(engine, await engine.restoreBattle(saved, { difficulty, requireTrainerAI }));
   }
 
   /** The effective config (seed included). */

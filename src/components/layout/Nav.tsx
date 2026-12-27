@@ -6,13 +6,15 @@ import { PokeBall } from '@/components/ui/PokeBall';
 import { cn } from '@/components/ui/cn';
 import { MobileDrawer } from './MobileDrawer';
 import { AccountNavButton } from '@/components/account/AccountNavButton';
-import { NAV_LINKS, isActiveLink } from './navLinks';
+import { useAccount } from '@/components/account/AccountProvider';
+import { navLinks, isActiveLink } from './navLinks';
 
 /**
  * Sticky top navigation: logo, primary links (desktop) and a hamburger that opens
  * the mobile drawer. The active link is derived from `usePathname`.
  */
 export function Nav() {
+  const { enabled } = useAccount();
   const pathname = usePathname() ?? '/';
   const [open, setOpen] = useState(false);
 
@@ -29,8 +31,8 @@ export function Nav() {
           </span>
         </Link>
 
-        <ul className="hidden items-center gap-0.5 lg:flex xl:gap-1">
-          {NAV_LINKS.map((link) => {
+        <ul className={cn('hidden items-center gap-0.5 xl:gap-1', enabled ? 'xl:flex' : 'lg:flex')}>
+          {navLinks(enabled).map((link) => {
             const active = isActiveLink(pathname, link.href);
             return (
               <li key={link.href}>
@@ -54,7 +56,7 @@ export function Nav() {
           <AccountNavButton />
         </div>
 
-        <div className="flex items-center gap-2 lg:hidden">
+        <div className={cn('flex items-center gap-2', enabled ? 'xl:hidden' : 'lg:hidden')}>
           <span className="hidden sm:inline-flex">
             <AccountNavButton />
           </span>

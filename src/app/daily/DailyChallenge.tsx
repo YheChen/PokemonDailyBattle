@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getTrainer } from '@/data/trainers';
 import type { BattleFinishMeta } from '@/components/battle/useBattleController';
 import type { BattleResult, BattleSetup } from '@/lib/battle/types';
-import { getDailyInfo, msUntilNextDaily, type DailyInfo } from '@/lib/game/daily';
+import { oldestOpenDate, SUBMIT_GRACE_HOURS } from '@/lib/account/dates';
+import { getDailyInfo, type DailyInfo } from '@/lib/game/daily';
 import { buildDailySetup } from '@/lib/game/dailyBattle';
 import { forfeitResult, forfeitResultFromSave } from '@/lib/game/results';
 import { buildShareText } from '@/lib/game/share';
@@ -64,24 +65,30 @@ function noticeFor(outcome: SubmitOfficialOutcome): Notice {
  * the finished battle is verified there (the player's choices are replayed against the trainer's AI).
  */
 export function DailyChallenge() {
+  // Switching accounts must unmount the previous player's battle and its finish handler together.
+  const scope = useStorageScope();
+  return <PlayerDaily key={scope ? `account:${scope}` : 'local'} userId={scope} />;
+}
+
+function PlayerDaily({ userId }: { userId: string | null }) {
   const hydrated = useHydrated();
   const settings = useSettings();
   const stats = useStats();
   const account = useAccount();
-  useStorageScope();
-  // While the sign-in check runs (or the server cannot be reached) no attempt may start: a signed-in player's
-  // Daily records belong to their account and must never receive a signed-out attempt.
-  const accountPending = account.enabled && (account.status === 'loading' || account.status === 'unreachable');
-  const userId = account.status === 'signed-in' ? account.userId : null;
+  const accountPending = account.status === 'loading' || account.userId !== userId;
+  // A remembered account can resume an existing save while offline and queue its result for verification.
+  const cannotStart = accountPending || account.status === 'unreachable';
   const official = !!userId;
-  const { submitDaily, startDaily } = account;
+  const { submitDaily, startDaily, refresh } = account;
 
   // The UTC date is only read on the client (after hydration) so server and client never disagree;
   // `rollover` bumps when the countdown reaches zero so the page moves on to the next day.
   const [rollover, setRollover] = useState(0);
-  const info = useMemo<DailyInfo | null>(() => {
+  const { info, oldest } = useMemo<{ info: DailyInfo | null; oldest: string }>(() => {
     void rollover;
-    return hydrated ? getDailyInfo() : null;
+    if (!hydrated) return { info: null, oldest: '' };
+    const now = new Date();
+    return { info: getDailyInfo(now.toISOString().slice(0, 10)), oldest: oldestOpenDate(now) };
   }, [hydrated, rollover]);
   const trainer = info ? getTrainer(info.trainerId) ?? null : null;
 
@@ -90,25 +97,23 @@ export function DailyChallenge() {
 
   const saveKey = info && !accountPending ? dailySaveKey(info.date, userId) : null;
   const saved = useSavedBattle(saveKey);
+  const previousDate = info && official && !accountPending && oldest < info.date ? oldest : null;
+  const previousSave = useSavedBattle(previousDate ? dailySaveKey(previousDate, userId) : null);
+  const previousRaw = useStorageRaw(STORAGE_KEYS.daily(previousDate ?? 'none'));
+  const previous = previousDate && previousRaw ? getDailyRecord(previousDate) : null;
   const [notice, setNotice] = useState<Notice>(null);
   const [busy, setBusy] = useState(false);
   const report = useCallback((outcome: SubmitOfficialOutcome) => setNotice(noticeFor(outcome)), []);
 
-  // An attempt left unfinished on an earlier date can no longer be played (its team and seed belong to
-  // that day): it is finalized as a forfeit loss and its save removed. Signed in, only this account's
-  // official saves are handled (sent to the server as a forfeit); signed out, only the local ones.
+  // Local attempts expire at midnight. The server owns expiry for official runs. A second tab
+  // loading today's page must not forfeit a battle still open in another tab during the grace period.
   useEffect(() => {
     if (!info || accountPending) return;
     for (const s of listSavedBattles()) {
       const key = s.setup.saveKey ?? '';
       if (official) {
         const m = OFFICIAL_SAVE_KEY_RE.exec(key);
-        if (!m || m[2] !== userId || m[1] >= info.date) continue;
-        const rec = getDailyRecord(m[1]);
-        clearSavedBattle(key);
-        if (rec?.status === 'in-progress' && rec.official) {
-          void submitDaily({ date: m[1], lead: rec.official.lead, inputLog: s.serialized.inputLog, result: forfeitResultFromSave(s) });
-        }
+        if (m && m[2] === userId && m[1] < oldest) clearSavedBattle(key);
         continue;
       }
       const m = DAILY_SAVE_KEY_RE.exec(key);
@@ -118,7 +123,7 @@ export function DailyChallenge() {
       finalizeDailyLoss(date, s.setup.trainerId ?? rec?.trainerId ?? getDailyInfo(date).trainerId, forfeitResultFromSave(s));
       clearSavedBattle(s.setup.saveKey);
     }
-  }, [info, accountPending, official, userId, submitDaily]);
+  }, [info, accountPending, official, userId, oldest]);
 
   const team = useGeneratedTeam(info?.settings ?? null, info?.teamSeed ?? null);
   const [leadChoice, setLeadIndex] = useState(0);
@@ -130,8 +135,19 @@ export function DailyChallenge() {
   const registeredLead = record?.status === 'in-progress' ? record.official?.lead : undefined;
   const leadIndex = registeredLead ?? leadChoice;
 
-  const onRollover = useCallback(() => setRollover((n) => n + 1), []);
-  const nextDailyMs = useCallback(() => msUntilNextDaily(), []);
+  const refreshDate = useCallback(() => {
+    setRollover((n) => n + 1);
+    void refresh();
+  }, [refresh]);
+  const onRollover = useCallback(() => {
+    setLeadIndex(0);
+    setNotice(null);
+    refreshDate();
+  }, [refreshDate]);
+  // Anchor to the displayed date. Recomputing the next midnight on every tick never reaches zero.
+  const midnight = info ? Date.parse(`${info.date}T00:00:00Z`) : 0;
+  const nextDailyMs = useCallback(() => midnight + 86_400_000 - Date.now(), [midnight]);
+  const graceMs = useCallback(() => midnight + SUBMIT_GRACE_HOURS * 3_600_000 - Date.now(), [midnight]);
 
   /** The in-progress attempt whose battle is gone (storage cleared elsewhere): giving it up records a loss. */
   const giveUpMissingAttempt = useCallback(() => {
@@ -145,7 +161,7 @@ export function DailyChallenge() {
   }, [info, trainer, team.sets, official, submitDaily, leadIndex, report]);
 
   const start = useCallback(async () => {
-    if (!info || !trainer || !team.sets.length || accountPending) return;
+    if (!info || !trainer || !team.sets.length || cannotStart) return;
     let lead = leadIndex;
     if (official) {
       // Register the official attempt first; starting again (another device, lost save) returns the same attempt.
@@ -185,16 +201,20 @@ export function DailyChallenge() {
     setActive({ date: info.date, trainerId: trainer.id, lead });
     setSetup(next);
     setInBattle(true);
-  }, [info, trainer, team.sets, leadIndex, settings.playerName, giveUpMissingAttempt, accountPending, official, startDaily, userId]);
+  }, [info, trainer, team.sets, leadIndex, settings.playerName, giveUpMissingAttempt, cannotStart, official, startDaily, userId]);
 
   const resume = useCallback(
     (s: SavedBattle) => {
-      if (!info) return;
-      setActive({ date: info.date, trainerId: s.setup.trainerId ?? info.trainerId, lead: leadIndex });
+      if (!info || accountPending) return;
+      const date = s === previousSave ? previousDate : info.date;
+      if (!date || s.setup.saveKey !== dailySaveKey(date, userId)) return;
+      const attempt = getDailyRecord(date);
+      if (attempt?.status !== 'in-progress' || (official && !attempt.official)) return;
+      setActive({ date, trainerId: attempt.trainerId, lead: attempt.official?.lead ?? leadIndex });
       setSetup(s.setup);
       setInBattle(true);
     },
-    [info, leadIndex],
+    [info, accountPending, previousDate, previousSave, userId, official, leadIndex],
   );
 
   const onFinish = useCallback(
@@ -265,12 +285,22 @@ export function DailyChallenge() {
   }
 
   const header = (
-    <ModeHeader
-      kicker="Daily challenge"
-      title={`${info.date} UTC`}
-      description="Everyone gets the same opponent, the same six Pokémon and the same battle seed today. One official attempt — make it count."
-      aside={<Countdown getMs={nextDailyMs} onElapsed={onRollover} />}
-    />
+    <>
+      <ModeHeader
+        kicker="Daily challenge"
+        title={`${info.date} UTC`}
+        description="Everyone gets the same opponent, the same six Pokémon and the same battle seed today. One official attempt — make it count."
+        aside={<Countdown getMs={nextDailyMs} onElapsed={onRollover} />}
+      />
+      {previousSave && previous?.status === 'in-progress' && previous.official ? (
+        <Panel title="Yesterday’s official attempt" light>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <Countdown prefix="Time left to finish" getMs={graceMs} onElapsed={refreshDate} />
+            <Button variant="primary" onClick={() => resume(previousSave)}>Resume yesterday’s battle</Button>
+          </div>
+        </Panel>
+      ) : null}
+    </>
   );
 
   if (inBattle && setup) {
@@ -313,9 +343,7 @@ export function DailyChallenge() {
                 <Button href="/battle" variant="primary">
                   Free Battle
                 </Button>
-                <Button href={leaderboardHref} variant="secondary">
-                  Leaderboard
-                </Button>
+                {account.enabled ? <Button href={leaderboardHref} variant="secondary">Leaderboard</Button> : null}
                 <Button href="/boss-rush" variant="secondary">
                   Boss Rush
                 </Button>
@@ -333,11 +361,11 @@ export function DailyChallenge() {
               You already played today&apos;s challenge against {trainerName}: <span className={record.status === 'won' ? 'text-green' : 'text-accent'}>{record.status === 'won' ? 'WIN' : 'LOSS'}</span>.
             </p>
             <p className="mt-2 text-sm text-muted">Come back after the countdown for a new challenger.</p>
-            <div className="mt-4">
-              <Button href={leaderboardHref} variant="secondary" size="sm">
-                Leaderboard
-              </Button>
-            </div>
+            {account.enabled ? (
+              <div className="mt-4">
+                <Button href={leaderboardHref} variant="secondary" size="sm">Leaderboard</Button>
+              </div>
+            ) : null}
           </Panel>
         )}
         <DailyFootnote official={official} />
@@ -346,7 +374,7 @@ export function DailyChallenge() {
   }
 
   const inProgress = record?.status === 'in-progress';
-  const canStart = hydrated && !team.loading && !team.error && team.sets.length > 0 && !accountPending && !busy;
+  const canStart = hydrated && !team.loading && !team.error && team.sets.length > 0 && !cannotStart && !busy;
   const trainerName = `${trainer.title} ${trainer.name}`;
   const discardWarning = `Giving up records today's attempt against ${trainerName} as a loss. There is only one official attempt per day.`;
 
@@ -406,7 +434,7 @@ export function DailyChallenge() {
               {inProgress ? 'Attempt in progress' : official ? 'Official attempt' : 'Not played yet'}
             </Badge>
             {primaryAction}
-            {accountPending ? (
+            {cannotStart ? (
               <p className="text-center text-xs text-muted">
                 {account.status === 'unreachable' ? 'Cannot reach the server to check your sign-in.' : 'Checking your sign-in…'}
               </p>

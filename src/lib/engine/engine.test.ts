@@ -3,7 +3,7 @@
  * driven through the engine — over a real MessageChannel, i.e. with structured cloning like the worker —
  * with the same battle driven directly through the synchronous core.
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createBattleSession } from '@/lib/battle';
 import type { BattleConfig, PlayerRequest, SerializedBattle } from '@/lib/battle/types';
 import { createOpponentAI } from '@/lib/ai';
@@ -146,6 +146,20 @@ function choose(req: PlayerRequest | null): string | null {
 }
 
 describe('engine over a MessageChannel', () => {
+  it('does not silently replace the trainer AI when a Daily needs a verifiable replay', async () => {
+    const config = await cynthiaConfig('ai-unavailable');
+    const engine = createEngineApi();
+    const agent = { difficulty: config.opponent.difficulty, requireTrainerAI: true };
+    const { save } = await engine.createBattle(config, agent);
+    vi.doMock('@/lib/ai', () => ({ createOpponentAI: () => { throw new Error('AI unavailable'); } }));
+    try {
+      await expect(engine.createBattle(config, agent)).rejects.toThrow('AI unavailable');
+      await expect(engine.restoreBattle(save, agent)).rejects.toThrow('AI unavailable');
+    } finally {
+      vi.doUnmock('@/lib/ai');
+    }
+  });
+
   it('plays exactly like the synchronous core and saves after every advance', async () => {
     const config = await cynthiaConfig('parity');
     const direct = await createBattleSession(config, { ai: createOpponentAI('champion') });

@@ -12,11 +12,16 @@ export const metadata: Metadata = {
 };
 
 /** Only same-site paths are followed after signing in. */
-function safeNext(next: string | undefined): string {
-  return next && next.startsWith('/') && !next.startsWith('//') && !next.startsWith('/\\') ? next : '/daily';
+function safeNext(next: string | string[] | undefined): string {
+  if (typeof next === 'string' && next.startsWith('/') && !next.startsWith('//') && !next.includes('\\')) {
+    const base = 'https://example.invalid';
+    const target = URL.parse(next, base);
+    if (target?.origin === base && !target.pathname.startsWith('//')) return next;
+  }
+  return '/daily';
 }
 
-export default async function SignInPage({ searchParams }: { searchParams: Promise<{ next?: string; error?: string }> }) {
+export default async function SignInPage({ searchParams }: { searchParams: Promise<{ next?: string | string[]; error?: string | string[] }> }) {
   const { next, error } = await searchParams;
   const configured = accountsConfigured();
   const providers = enabledProviders().map((id) => ({ id, label: PROVIDER_LABELS[id] }));
@@ -26,7 +31,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
         Sign in
       </Heading>
       {configured ? (
-        <SignInOptions providers={providers} devLogin={devLoginEnabled()} next={safeNext(next)} error={error ?? null} />
+        <SignInOptions providers={providers} devLogin={devLoginEnabled()} next={safeNext(next)} error={typeof error === 'string' ? error : null} />
       ) : (
         <Panel title="Accounts are off" light>
           <p className="text-sm">Sign-in is not set up on this server. Everything still works signed out, saved in this browser.</p>
