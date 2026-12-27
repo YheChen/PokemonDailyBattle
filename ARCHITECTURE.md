@@ -102,7 +102,7 @@ src/
     stats/    Statistics dashboard components
     pwa/      ServiceWorkerRegistration, OfflineIndicator (mounted in app/layout.tsx)
   lib/
-    battle/   types.ts (contract), legal.ts, session.ts, protocol.ts, snapshot.ts, persistence.ts
+    battle/   types.ts (contract), legal.ts, session.ts, protocol.ts, snapshot.ts, randomAgent.ts
     ai/       types.ts (contract), index.ts (createOpponentAI), evaluate.ts, damage.ts
     teams/    types.ts (contract), pool.ts, generate.ts, fallbackSet.ts, spreads.ts
     game/     mode logic and shared Daily setup (daily.ts, dailyBattle.ts)
@@ -293,6 +293,8 @@ dex sprite → Poké Ball placeholder) via `onError` so a missing asset never br
 The [deployment settings](./README.md#deploy) determine whether sign-in is available. Better Auth manages
 sessions in Postgres. `GET /api/account` skips the session lookup when the cookie is absent. Account scope
 in the browser selects a local copy of the data. The server identifies the player from the session.
+The browser sends `X-Expected-User-Id` on account writes so another tab changing the session cannot
+send queued results to a different account.
 
 On first sign-in, the player chooses a public trainer name and can import local totals, trainer wins,
 Boss Rush best and recent history once. `AccountProvider` syncs personal results through `/api/account/events`.
@@ -338,8 +340,8 @@ production once the page has loaded and the browser is idle; development serves 
   service worker answers from the saved pages.
 * **Showdown CDN sprites** (`play.pokemonshowdown.com/sprites/*`): cache first, 30-day expiry, at most 200 entries
   (oldest dropped). The CDN sends no CORS headers, so these are opaque responses: their status is unreadable and Chrome
-  counts each one as several MB of quota, hence the low cap. The UI's placeholder sprite (`assets.placeholder()`) is
-  pinned in the precache, so Pokémon never seen online still render offline.
+  counts each one as several MB of quota, hence the low cap. The worker tries to pin the placeholder sprite
+  (`assets.placeholder()`) for unseen Pokémon. A failed placeholder download leaves the app cache usable.
 * `OfflineIndicator` shows "Offline · battles still work" while `navigator.onLine` is false.
 
 To test offline behaviour, run a production build (`npm run build && npm start`); the service worker is not active in
@@ -350,8 +352,7 @@ To test offline behaviour, run a production build (`npm run build && npm start`)
 * **Daily** — `dateKey = YYYY-MM-DD` in UTC. `teamSeed = 'daily-team-' + dateKey`, `battleSeed = 'daily-battle-' + dateKey`.
   `getDailyInfo` selects the trainer at `(daysSinceEpoch(dateKey) * 7 + 3)` modulo the roster length.
   The signed-out attempt stays local. Signed-in attempts follow the verification flow above.
-  Result cards show W/L, Pokémon remaining,
-  turns, current streak, total wins, win %, and a share text block (emoji grid of the six Pokémon: 🟢 alive / 🔴 fainted).
+  Result cards show the outcome, surviving Pokémon, turns, streak, total wins, win rate and share text.
 * **Free Battle** — pick trainer → generate team (reroll allowed, settings allowed) → pick lead → battle. Fresh team each battle.
 * **Boss Rush** — trainers in ascending difficulty (ties by name). Option "keep my team" (HP/PP restored between fights by
   re-creating the battle with the same sets). Track trainers defeated; best run is stored in stats.

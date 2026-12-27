@@ -5,8 +5,7 @@ import { expect, test } from './fixtures';
 
 /**
  * The daily trainer and team depend on the UTC date, so the page clock is pinned to keep this test the
- * same every day. Some days' teams make the page wider than a phone (see layout.spec.ts); this day's
- * team does not.
+ * same every day.
  */
 const DAILY_DATE = '2026-01-01';
 

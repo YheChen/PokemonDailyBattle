@@ -68,7 +68,7 @@ record stays on this device. Account streaks count only verified Daily wins.
 | `npm run check` | typecheck + lint + test + validate:trainers. |
 | `npm run db:dev` | Start a disposable local Postgres database with the schema applied. |
 | `npm run db:migrate` | Apply pending SQL files from `db/migrations` to the database in the shell environment. |
-| `npm run db:auth-schema` | Check the migrations against Better Auth in PGlite and print any missing SQL. |
+| `npm run db:auth-schema` | Compare the migrated schema with Better Auth in PGlite. Prints missing SQL and exits nonzero on drift. |
 | `npm run e2e` | Playwright end-to-end suite against `next start` on the last `npm run build`. See [End-to-end tests](#end-to-end-tests). |
 | `npm run e2e:accounts` | Run a signed-in Daily in Chromium with its own dev server and temporary database. |
 
@@ -86,8 +86,8 @@ npm run e2e                       # starts `next start` on port 3210, runs the s
 npx playwright show-report        # HTML report of the last run, with traces for failures
 ```
 
-The shared fixture selects instant battles and seeds `Math.random` per test and page load. It blocks service
-workers so Playwright can stub Showdown images and PokéAPI responses. Uncaught errors, `console.error` and
+The shared fixture selects instant battles and seeds `Math.random` per test and page load. The default configuration
+blocks service workers so Playwright can stub Showdown images and PokéAPI responses. Uncaught errors, `console.error` and
 failed app requests fail these tests. The offline test enables the service worker, takes Chromium offline
 and checks that the Web Worker can still play a turn.
 
@@ -99,8 +99,8 @@ screen.
 Run `npm run e2e:accounts` separately with any existing `next dev` for this checkout stopped.
 `playwright.accounts.config.ts` starts its own PGlite database on port 54339 and Next dev server on port
 3211 with a fresh secret. It ignores `E2E_BASE_URL` and uses the server's actual UTC day. The test signs in,
-imports local stats, plays and resumes a worker battle, checks the submitted moves and verified rank,
-and confirms that signing out restores the local record.
+imports local stats and resumes a battle with the account API unavailable. It interrupts the first submission,
+checks the retried moves and verified rank, and confirms that signing out restores the local record.
 
 | Variable | Effect |
 | --- | --- |
@@ -119,12 +119,12 @@ at both widths. Fonts and anti-aliasing differ between operating systems, so the
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on pull requests and pushes to `main`. It installs dependencies, checks types,
-lint, Vitest, trainer data and the Better Auth schema (`npm run db:auth-schema`), then builds the app. CI runs
-the production Playwright suite including screenshots, followed by `npm run e2e:accounts`. Neither suite needs
-production credentials. CI caches npm's download cache and `.next/cache`. It runs in the `mcr.microsoft.com/playwright` image, whose
-tag must match the `@playwright/test` version in `package.json`, so bump them together. Every run uploads the HTML
-report as the `playwright-report` artifact, with a trace for each failed attempt, including one that passed on retry.
+`.github/workflows/ci.yml` runs on pull requests and pushes to `main`. It runs type checking, ESLint,
+Vitest, trainer validation and the Better Auth schema check (`npm run db:auth-schema`) before building the app.
+CI runs the production Playwright suite including screenshots, followed by `npm run e2e:accounts`. Neither
+suite needs production credentials. The `playwright-report` artifact includes the production suite's HTML
+report and traces for failed attempts. Keep the `mcr.microsoft.com/playwright` image tag in sync with the
+`@playwright/test` version in `package.json`.
 
 Vercel builds and deploys on its own, whatever CI says. To keep a failing change out of `main`, protect the branch
 in the repository settings: require a pull request before merging, and require the **Build and test** status check.
