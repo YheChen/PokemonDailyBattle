@@ -3,6 +3,7 @@ import { Nunito, Press_Start_2P, VT323 } from 'next/font/google';
 import { AccountProvider } from '@/components/account/AccountProvider';
 import { Footer } from '@/components/layout/Footer';
 import { Nav } from '@/components/layout/Nav';
+import { OfflineIndicator, ServiceWorkerRegistration } from '@/components/pwa';
 import { PROVIDER_LABELS, accountsConfigured, devLoginEnabled, enabledProviders } from '@/lib/server/auth';
 import './globals.css';
 
@@ -28,7 +29,7 @@ export const metadata: Metadata = {
   },
   appleWebApp: {
     capable: true,
-    title: 'Champions',
+    title: 'Daily Battle',
     statusBarStyle: 'black-translucent',
   },
   openGraph: {
@@ -59,6 +60,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           </main>
           <Footer />
         </AccountProvider>
+        <OfflineIndicator />
+        <ServiceWorkerRegistration />
       </body>
     </html>
   );

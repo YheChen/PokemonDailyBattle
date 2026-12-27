@@ -15,7 +15,8 @@
     "db:migrate": "tsx scripts/db-migrate.mts",
     "db:auth-schema": "tsx scripts/db-auth-schema.mts",
     "db:dev": "tsx scripts/dev-db.mts",
-    "check": "npm run typecheck && npm run lint && npm run test && npm run validate:trainers"
+    "check": "npm run typecheck && npm run lint && npm run test && npm run validate:trainers",
+    "e2e": "playwright test"
   },
   "dependencies": {
     "@pkmn/client": "^0.7.3",
@@ -39,6 +40,7 @@
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.3",
     "@electric-sql/pglite-socket": "^0.3.4",
+    "@playwright/test": "1.66.0",
     "@tailwindcss/turbopack": "^4",
     "@types/node": "^20",
     "@types/pg": "^8.23.1",

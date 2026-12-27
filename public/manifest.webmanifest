@@ -3,6 +3,8 @@
   "short_name": "Daily Battle",
   "description": "Six random Pokémon. Legendary opponents. One chance to become Champion.",
   "start_url": "/",
+  "id": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#0f1226",
   "theme_color": "#0f1226",
