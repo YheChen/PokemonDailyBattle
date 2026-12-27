@@ -75,7 +75,8 @@ function connectWorker(worker: Worker, gen: number): Promise<Engine> {
   const lost = (reason: string) => {
     conn.fail(new RpcDisconnectedError(`The battle engine stopped (${reason}). Reload the page to continue from your last save.`));
     worker.terminate();
-    if (generation === gen) {
+    // Before the first ping, boot() is still resolving to the shared main-thread fallback.
+    if (generation === gen && bootedMode === 'worker') {
       booting = null;
       bootedMode = null;
     }

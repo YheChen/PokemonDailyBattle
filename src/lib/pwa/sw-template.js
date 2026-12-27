@@ -90,7 +90,8 @@ async function install() {
   }
   // All or nothing: if any download fails the install fails, and the browser retries on a later visit.
   await cache.addAll(downloads);
-  await pinSpritePlaceholder(cache);
+  // An opaque image may exceed the remaining quota even when the whole app fits.
+  await pinSpritePlaceholder(cache).catch(() => {});
   await self.skipWaiting();
 }
 

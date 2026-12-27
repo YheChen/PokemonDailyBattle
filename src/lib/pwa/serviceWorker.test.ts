@@ -406,6 +406,19 @@ describe('service worker runtime', () => {
       expect(await (await storage.open(name)).match(PLACEHOLDER)).toBeUndefined();
     });
 
+    it('keeps the app available if the optional placeholder exceeds the quota', async () => {
+      const { version } = await serviceWorkerConfig(root);
+      const cache = await storage.open(`pdb-precache-${version}`);
+      const put = cache.put.bind(cache);
+      vi.spyOn(cache, 'put').mockImplementation(async (url, response) => {
+        if (url === PLACEHOLDER) throw new DOMException('Storage full', 'QuotaExceededError');
+        return put(url, response);
+      });
+      const worker = await installed();
+      net.state.offline = true;
+      expect(await (await worker.request(navigate('/battle')))!.text()).toBe('<html>/battle</html>');
+    });
+
     it('ignores other hosts', async () => {
       const worker = await installed();
       expect(await worker.request(new Request('https://pokeapi.co/api/v2/pokemon-species/25'))).toBeNull();

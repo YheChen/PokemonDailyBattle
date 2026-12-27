@@ -11,7 +11,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "validate:trainers": "tsx scripts/validate-trainers.mts",
-    "check": "npm run typecheck && npm run lint && npm run test && npm run validate:trainers"
+    "check": "npm run typecheck && npm run lint && npm run test && npm run validate:trainers",
+    "e2e": "playwright test"
   },
   "dependencies": {
     "@pkmn/client": "^0.7.3",
@@ -30,6 +31,7 @@
     "react-dom": "19.3.0"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.0",
     "@tailwindcss/turbopack": "^4",
     "@types/node": "^20",
     "@types/react": "^19",

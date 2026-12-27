@@ -95,7 +95,8 @@ async function boot(setup: BattleSetup): Promise<Booted> {
           // An engine that is down says nothing about the save: keep it for the next attempt.
           if (err instanceof RpcDisconnectedError) throw err;
           console.warn('[battle] could not resume the saved battle, starting fresh', err);
-          clearSavedBattle(setup.saveKey);
+          // Keep the old save until persist() has a replacement. A chunk load failure
+          // can prevent both restoration and creation while the player is offline.
         }
       } else {
         console.info('[battle] the saved battle belongs to a different setup; starting fresh');
