@@ -150,3 +150,9 @@ Damage calculation: `@smogon/calc`. Species flavor text: [PokéAPI](https://poke
 
 Pokémon and all related names are trademarks of Nintendo, Creatures Inc. and GAME FREAK Inc. This is a non-commercial
 fan project and is not affiliated with or endorsed by them.
+
+## License
+
+This project's own code is released under the [MIT License](LICENSE). The license does not cover Pokémon names,
+characters, sprites or other artwork, including where they appear in the screenshots in `e2e/__screenshots__`. Those
+belong to their respective owners. The libraries above keep their own licenses.
